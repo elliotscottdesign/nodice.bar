@@ -115,8 +115,10 @@ function scanInbox() {
 
 // ---- SENT SCAN -------------------------------------------------------
 // Reads the Sent folder so a reply typed straight into Gmail shows up in the
-// CRM too (not just replies sent from the CRM). The server matches each one to
-// an enquiry by the recipient's email and dedupes, so this can run every time.
+// CRM too (not just replies sent from the CRM). For each sent message we also
+// send the ids of every message in its Gmail thread, so the server can match it
+// to the exact enquiry (the one whose original email is in that thread), and
+// falls back to the recipient's email. It dedupes, so this can run every time.
 function scanSent() {
   try {
     var threads = GmailApp.search('in:sent newer_than:7d', 0, MAX_THREADS);
