@@ -313,6 +313,9 @@ export default function EventPosterStudio({
   // Headline size dial (1 = the standard DJ-poster size). The founder can make
   // the event name bigger (photo shrinks) or smaller (photo grows).
   const [titleScale, setTitleScale] = useState(saved.titleSize ?? 1);
+  // Deal info-block text size dial (1 = standard). Bigger info text, the photo
+  // shrinks; smaller, it grows. Only the deal layout draws that block.
+  const [bodyScale, setBodyScale] = useState(saved.bodySize ?? 1);
 
   // When this event already has a finished poster but was built before the maker
   // recorded its recipe (poster_recipe is null), there's nothing to rebuild the
@@ -497,6 +500,7 @@ export default function EventPosterStudio({
         mode,
         treatment,
         titleScale,
+        bodyScale,
         // One loaded photo → a single full-frame image (byte-identical to
         // before); several → the grid, in list order, each with its own
         // exposure + reposition.
@@ -528,6 +532,7 @@ export default function EventPosterStudio({
       colour,
       treatment,
       titleScale,
+      bodyScale,
       photos,
     ],
   );
@@ -773,6 +778,7 @@ export default function EventPosterStudio({
           colour,
           treatment,
           titleSize: titleScale,
+          bodySize: bodyScale,
           detail: detail.trim(),
           price: price.trim(),
           photos: photos
@@ -1428,6 +1434,34 @@ export default function EventPosterStudio({
               Bigger title, smaller picture — and the other way round.
             </p>
           </div>
+
+          {/* Info size — deals only (the deal layout is the one that draws a
+              full-width block of info text under the headline). */}
+          {isDeal && (
+            <div>
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                Info size
+              </p>
+              <label className="block">
+                <span className="flex justify-between text-[10px] text-cream/45">
+                  <span>The deal wording on the poster</span>
+                  <span>{Math.round(bodyScale * 100)}%</span>
+                </span>
+                <input
+                  type="range"
+                  min="0.7"
+                  max="1.4"
+                  step="0.05"
+                  value={bodyScale}
+                  onChange={(e) => setBodyScale(Number(e.target.value))}
+                  className="w-full touch-none py-1 accent-plonkPink"
+                />
+              </label>
+              <p className="text-[10px] leading-relaxed text-cream/40">
+                Bigger info text, smaller picture — and the other way round.
+              </p>
+            </div>
+          )}
 
           {/* Words on the poster */}
           <div className={hideCopyInputs ? "hidden" : ""}>

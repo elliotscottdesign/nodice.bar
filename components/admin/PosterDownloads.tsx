@@ -141,6 +141,7 @@ export default function PosterDownloads({
         dealLayout: isDeal,
         textBox: isDeal ? r.textBox : undefined,
         titleScale: r.titleSize,
+        bodyScale: r.bodySize,
         // Pass the stored foot line whenever the recipe has one — a booking
         // invitation keeps the venue address here, not just a deal's bottom
         // line. Without this the post / story / A3 downloads fell back to the
