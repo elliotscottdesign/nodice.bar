@@ -30,6 +30,7 @@ import {
   type PosterSize,
 } from "@/lib/poster/engine";
 
+import { Hint } from "@/components/admin/InfoMode";
 function describe(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
@@ -210,11 +211,13 @@ export default function PosterDownloads({
             className="h-20 w-16 shrink-0 rounded border border-cream/15 object-cover"
           />
         )}
-        <p className="text-[11px] leading-relaxed text-cream/50">
-          {canRemake
-            ? "These are made from the poster that's on this event — you don't have to build it again."
-            : "This event's artwork was made before the maker started remembering how, so only the file itself can be downloaded. Save it once in the poster maker to get the other sizes."}
-        </p>
+        <Hint>
+          <p className="text-[11px] leading-relaxed text-cream/50">
+            {canRemake
+              ? "These are made from the poster that's on this event — you don't have to build it again."
+              : "This event's artwork was made before the maker started remembering how, so only the file itself can be downloaded. Save it once in the poster maker to get the other sizes."}
+          </p>
+        </Hint>
       </div>
 
       {canRemake ? (
