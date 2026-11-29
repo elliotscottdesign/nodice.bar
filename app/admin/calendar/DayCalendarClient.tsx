@@ -9,6 +9,10 @@ import AddReservationForm from "@/components/admin/AddReservationForm";
 import AddTournamentEntryForm from "@/components/admin/AddTournamentEntryForm";
 import AddGolfBookingForm from "@/components/admin/AddGolfBookingForm";
 import BookingLockedTag from "@/components/admin/BookingLockedTag";
+import PayStatusChip from "@/components/admin/PayStatusChip";
+import EnquiryLink from "@/components/admin/EnquiryLink";
+import BookingEditModal from "@/components/admin/BookingEditModal";
+import { loadEnquiryIdsByBookingIds } from "@/lib/db/enquiries";
 import { loadAllTournaments, type DbTournament } from "@/lib/db/tournaments";
 import {
   loadCalendarEventsInRange,
@@ -51,11 +55,14 @@ const CHIP_STYLE: Record<
   EventChip,
   { pill: string; dot: string; emoji: string }
 > = {
-  POOL: { pill: "bg-purple-500/15 text-purple-300", dot: "bg-purple-400", emoji: "🎱" },
-  FOOD: { pill: "bg-orange-500/15 text-orange-300", dot: "bg-orange-400", emoji: "🍔" },
-  SPECIALS: { pill: "bg-plonkPink/15 text-plonkPink", dot: "bg-plonkPink", emoji: "✨" },
+  // Unified event-tag colours (founder 2026-11-25): POOL=teal, FOOD=green,
+  // SPECIALS=orange, DJ=blue, DEAL=purple. Keep in step with the public
+  // events page's CATEGORY_COLOURS.
+  POOL: { pill: "bg-teal-500/15 text-teal-300", dot: "bg-teal-400", emoji: "🎱" },
+  FOOD: { pill: "bg-green-500/15 text-green-300", dot: "bg-green-400", emoji: "🍔" },
+  SPECIALS: { pill: "bg-orange-500/15 text-orange-300", dot: "bg-orange-400", emoji: "✨" },
   DJ: { pill: "bg-sky-500/15 text-sky-300", dot: "bg-sky-400", emoji: "🎧" },
-  DEAL: { pill: "bg-plonkYellow/15 text-plonkYellow", dot: "bg-plonkYellow", emoji: "💸" },
+  DEAL: { pill: "bg-purple-500/15 text-purple-300", dot: "bg-purple-400", emoji: "💸" },
 };
 
 // ─── Types ─────────────────────────────────────────────────────
@@ -70,6 +77,10 @@ type CalendarBooking = {
   name: string;
   match_or_event: string | null; // optional label shown next to a booking
   status: string;
+  // Payment, for the PAID / UNPAID chip (founder 4 Nov 2026).
+  paid: boolean;
+  amount_pence: number | null;
+  comp: boolean;
 };
 
 type DayBucket = {
@@ -143,10 +154,14 @@ export default function DayCalendarClient() {
   });
   const [selected, setSelected] = useState<string | null>(ymd(new Date()));
   const [buckets, setBuckets] = useState<Record<string, DayBucket>>({});
+  // bookingId -> enquiryId for bookings that came from a CRM enquiry.
+  const [enquiryLinks, setEnquiryLinks] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   // Bumped after an inline add so the grid + day panel refresh.
   const [refreshKey, setRefreshKey] = useState(0);
+  // Which bar reservation is open in the edit modal (null = none).
+  const [editId, setEditId] = useState<string | null>(null);
   // Which add form is open in the selected-day panel (null = none).
   const [addMode, setAddMode] = useState<
     "table" | "pool" | "golf" | "tournament" | null
@@ -189,7 +204,7 @@ export default function DayCalendarClient() {
           sb
             .from("bar_reservations")
             .select(
-              "id,kind,reservation_date,start_time,duration_minutes,party_size,name,status",
+              "id,kind,reservation_date,start_time,duration_minutes,party_size,name,status,amount_pence,paid_at",
             )
             .neq("status", "cancelled"),
           loadBookings().catch(() => [] as DbBookingRow[]),
@@ -212,6 +227,8 @@ export default function DayCalendarClient() {
           party_size: number;
           name: string;
           status: string;
+          amount_pence: number | null;
+          paid_at: string | null;
         }>) {
           const b = ensure(r.reservation_date);
           b.bar_people += r.party_size;
@@ -224,6 +241,9 @@ export default function DayCalendarClient() {
             name: r.name,
             match_or_event: null,
             status: r.status,
+            paid: r.status === "paid" || !!r.paid_at,
+            amount_pence: r.amount_pence,
+            comp: false,
           });
         }
         // Golf bookings — legacy Plonk Golf table.
@@ -242,6 +262,9 @@ export default function DayCalendarClient() {
             name: g.customer_name,
             match_or_event: null,
             status: g.status,
+            paid: !!g.stripe_payment_intent_id,
+            amount_pence: g.total_pence,
+            comp: g.total_pence === 0,
           });
         }
         // Sort each day's bookings by start time.
@@ -251,6 +274,16 @@ export default function DayCalendarClient() {
           );
         }
         setBuckets(map);
+        // Reverse-lookup which bookings came from a CRM enquiry (non-fatal).
+        try {
+          const ids = Object.values(map).flatMap((d) =>
+            d.bookings.map((b) => b.id),
+          );
+          const links = await loadEnquiryIdsByBookingIds(ids);
+          if (!cancelled) setEnquiryLinks(links);
+        } catch {
+          if (!cancelled) setEnquiryLinks({});
+        }
       } catch (e) {
         setErr(e instanceof Error ? e.message : "Failed to load calendar");
       } finally {
@@ -672,40 +705,88 @@ export default function DayCalendarClient() {
             </p>
           ) : (
             <ul className="divide-y divide-cream/10">
-              {selectedBucket.bookings.map((b) => (
-                <li
-                  key={`${b.source}-${b.id}`}
-                  className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"
-                >
-                  <span className={sourcePill(b.source)}>
-                    {sourceLabel(b.source)}
-                  </span>
-                  <span className="min-w-[3.5rem] text-cream/85">
-                    {b.time ?? "TBC"}
-                  </span>
-                  {b.status === "confirmed" || b.status === "paid" ? (
-                    <BookingLockedTag name={b.name} />
-                  ) : (
-                    <span className="text-cream">{b.name}</span>
-                  )}
-                  {b.status === "pending" && (
-                    <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300">
-                      pending
+              {selectedBucket.bookings.map((b) => {
+                // The row's main content (pill · time · name · status). Clicking
+                // it edits the booking: bar rows (table/pool/private hire) open
+                // the shared edit modal in place; golf rows deep-link to the
+                // golf bookings page with that booking's editor open. Edit
+                // affordance (✏️) at the end makes it obvious it's clickable.
+                const inner = (
+                  <>
+                    <span className={sourcePill(b.source)}>
+                      {sourceLabel(b.source)}
                     </span>
-                  )}
-                  {b.match_or_event && (
-                    <span className="text-cream/70">· {b.match_or_event}</span>
-                  )}
-                  <span className="ml-auto text-cream/55">
-                    {b.party_size} guest{b.party_size === 1 ? "" : "s"}
-                    {b.duration_minutes ? ` · ${b.duration_minutes} min` : ""}
-                  </span>
-                </li>
-              ))}
+                    <span className="min-w-[3.5rem] text-cream/85">
+                      {b.time ?? "TBC"}
+                    </span>
+                    {b.status === "confirmed" || b.status === "paid" ? (
+                      <BookingLockedTag name={b.name} />
+                    ) : (
+                      <span className="text-cream">{b.name}</span>
+                    )}
+                    {b.status === "pending" && (
+                      <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300">
+                        pending
+                      </span>
+                    )}
+                    {b.match_or_event && (
+                      <span className="text-cream/70">· {b.match_or_event}</span>
+                    )}
+                    <PayStatusChip
+                      paid={b.paid}
+                      amountPence={b.amount_pence}
+                      comp={b.comp}
+                    />
+                    <span className="ml-auto flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-plonkPink opacity-0 transition group-hover:opacity-100">
+                      ✏️ Edit
+                    </span>
+                  </>
+                );
+                const rowCls =
+                  "group flex flex-1 flex-wrap items-center gap-3 rounded-lg px-2 py-1 text-left text-sm transition hover:bg-cream/5";
+                return (
+                  <li
+                    key={`${b.source}-${b.id}`}
+                    className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm"
+                  >
+                    {b.source === "golf" ? (
+                      <a href={`/admin/bookings?edit=${b.id}`} className={rowCls}>
+                        {inner}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditId(b.id)}
+                        className={rowCls}
+                        title="Click to edit this booking"
+                      >
+                        {inner}
+                      </button>
+                    )}
+                    {enquiryLinks[b.id] && (
+                      <EnquiryLink enquiryId={enquiryLinks[b.id]} />
+                    )}
+                    <span className="text-cream/55">
+                      {b.party_size} guest{b.party_size === 1 ? "" : "s"}
+                      {b.duration_minutes ? ` · ${b.duration_minutes} min` : ""}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </AdminCard>
         </div>
+      )}
+
+      {/* Edit a bar reservation in place — saves through the shared write path
+          so the change shows on the table/pool reservations pages too. */}
+      {editId && (
+        <BookingEditModal
+          reservationId={editId}
+          onClose={() => setEditId(null)}
+          onSaved={() => setRefreshKey((k) => k + 1)}
+        />
       )}
     </div>
   );

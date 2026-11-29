@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { confirmDialog, alertDialog } from "@/lib/dialog";
 import { AdminCard } from "@/components/admin/AdminCard";
+import { Hint } from "@/components/admin/InfoMode";
 import AddReservationForm from "@/components/admin/AddReservationForm";
 import TimeField from "@/components/admin/TimeField";
 import DatePickerInput from "@/components/admin/DatePickerInput";
@@ -13,12 +14,16 @@ import {
   setBarReservationPoster,
   clearBarReservationPoster,
   sendBookingInvitation,
+  updateBarReservation,
   type DbBarReservation,
   type UnifiedReservation,
 } from "@/lib/db/barReservations";
+import { loadEnquiryIdsByBookingIds } from "@/lib/db/enquiries";
 import { supabase } from "@/lib/supabase";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
+import PayStatusChip from "@/components/admin/PayStatusChip";
+import EnquiryLink from "@/components/admin/EnquiryLink";
 import Notice from "@/components/Notice";
 
 const STRIPE_PAYMENT_URL = (pi: string) =>
@@ -128,6 +133,10 @@ export default function BarReservationsClient({
   kindFilter?: "pool" | "table" | "all";
 } = {}) {
   const [rows, setRows] = useState<UnifiedReservation[]>([]);
+  // bookingId -> enquiryId for rows that came from a CRM enquiry (so we can
+  // show a "View enquiry" link back to the comms thread). Batched reverse
+  // lookup per load; empty when a booking has no enquiry.
+  const [enquiryLinks, setEnquiryLinks] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -197,7 +206,15 @@ export default function BarReservationsClient({
     try {
       // loadAllTableSurfaceReservations returns the bar_reservations
       // table + pool rows. The kindFilter below decides which subset to show.
-      setRows(await loadAllTableSurfaceReservations());
+      const data = await loadAllTableSurfaceReservations();
+      setRows(data);
+      // Which of these became a CRM enquiry? Non-fatal — a failure here just
+      // hides the "View enquiry" links, it never blocks the list.
+      try {
+        setEnquiryLinks(await loadEnquiryIdsByBookingIds(data.map((r) => r.id)));
+      } catch {
+        setEnquiryLinks({});
+      }
     } catch (e) {
       setErr(describe(e, "Failed to load reservations"));
     } finally {
@@ -439,28 +456,18 @@ export default function BarReservationsClient({
     setBusyId(r.id);
     setErr("");
     try {
-      const duration = Math.max(
-        30,
-        Math.min(300, parseInt(editForm.duration_minutes, 10) || 60),
-      );
-      const party = Math.max(
-        1,
-        Math.min(80, parseInt(editForm.party_size, 10) || 2),
-      );
-      const { error } = await supabase()
-        .from("bar_reservations")
-        .update({
-          reservation_date: editForm.reservation_date,
-          start_time: editForm.start_time + ":00",
-          duration_minutes: duration,
-          party_size: party,
-          name: editForm.name.trim(),
-          email: editForm.email.trim(),
-          phone: editForm.phone.trim() || null,
-          notes: editForm.notes.trim() || null,
-        })
-        .eq("id", r.id);
-      if (error) throw error;
+      // Shared write path — the calendar's edit modal saves through the same
+      // helper, so a change made anywhere shows across all views on reload.
+      await updateBarReservation(r.id, {
+        reservation_date: editForm.reservation_date,
+        start_time: editForm.start_time,
+        duration_minutes: parseInt(editForm.duration_minutes, 10) || 60,
+        party_size: parseInt(editForm.party_size, 10) || 2,
+        name: editForm.name,
+        email: editForm.email,
+        phone: editForm.phone,
+        notes: editForm.notes,
+      });
       cancelEdit();
       await reload();
     } catch (e) {
@@ -828,10 +835,16 @@ export default function BarReservationsClient({
                     Refund in Stripe ↗
                   </a>
                 )}
-                {r.amount_pence !== null && r.amount_pence > 0 && (
-                  <span className="rounded-full bg-cream/5 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/55">
-                    Paid £{(r.amount_pence / 100).toFixed(2)}
-                  </span>
+                {/* Explicit PAID / UNPAID chip (founder 4 Nov 2026). Paid =
+                    status 'paid' or a paid_at timestamp; the amount shows when
+                    known. A free table hold (no amount) shows nothing. */}
+                <PayStatusChip
+                  paid={r.status === "paid" || !!r.paid_at}
+                  amountPence={r.amount_pence}
+                />
+                {/* Link back to the CRM enquiry this booking came from. */}
+                {enquiryLinks[r.id] && (
+                  <EnquiryLink enquiryId={enquiryLinks[r.id]} />
                 )}
               </div>
 
@@ -962,9 +975,11 @@ export default function BarReservationsClient({
                         }}
                         className={editInputCls + " mt-1"}
                       />
-                      <p className="mt-1 text-[10px] text-cream/45">
-                        Auto from the pool rate — edit to override.
-                      </p>
+                      <Hint>
+                        <p className="mt-1 text-[10px] text-cream/45">
+                          Auto from the pool rate — edit to override.
+                        </p>
+                      </Hint>
                     </div>
                   </div>
                   <label className="mt-3 flex items-start gap-3 text-sm text-cream/90">
@@ -977,11 +992,17 @@ export default function BarReservationsClient({
                     />
                     <span className={!looksLikeRealEmail(r.email) ? "opacity-50" : undefined}>
                       <span className="font-semibold">Email the customer the pay link now</span>
-                      <span className="mt-0.5 block text-xs text-cream/60">
-                        {looksLikeRealEmail(r.email)
-                          ? `Re-sends ${r.name}'s table confirmation with the pool line + Pay button added (${r.email}).`
-                          : "No real email on this booking — give them the link yourself."}
-                      </span>
+                      {looksLikeRealEmail(r.email) ? (
+                        <Hint>
+                          <span className="mt-0.5 block text-xs text-cream/60">
+                            {`Re-sends ${r.name}'s table confirmation with the pool line + Pay button added (${r.email}).`}
+                          </span>
+                        </Hint>
+                      ) : (
+                        <span className="mt-0.5 block text-xs text-cream/60">
+                          No real email on this booking — give them the link yourself.
+                        </span>
+                      )}
                     </span>
                   </label>
                   <div className="mt-3 flex justify-end gap-2">
@@ -1187,12 +1208,14 @@ function InvitationMaker({
       <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-plonkPink">
         🎟 Invitation maker
       </p>
-      <p className="mb-3 text-[11px] leading-relaxed text-cream/55">
-        The same maker the events use. Give it a name, pick a picture (or several
-        for a grid) and a colour — the venue address sits along the foot. The
-        invitation is kept on this booking, so it&apos;s here when you come back;
-        download it below to send or print.
-      </p>
+      <Hint>
+        <p className="mb-3 text-[11px] leading-relaxed text-cream/55">
+          The same maker the events use. Give it a name, pick a picture (or several
+          for a grid) and a colour — the venue address sits along the foot. The
+          invitation is kept on this booking, so it&apos;s here when you come back;
+          download it below to send or print.
+        </p>
+      </Hint>
 
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="block sm:col-span-2">
@@ -1206,10 +1229,12 @@ function InvitationMaker({
             placeholder="e.g. NAI'S BIRTHDAY"
             className={editInputCls}
           />
-          <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
-            The big headline — usually the birthday person&apos;s name (needn&apos;t
-            match the booking name).
-          </span>
+          <Hint>
+            <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
+              The big headline — usually the birthday person&apos;s name (needn&apos;t
+              match the booking name).
+            </span>
+          </Hint>
         </label>
         <label className="block">
           <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-cream/50">

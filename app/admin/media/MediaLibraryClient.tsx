@@ -9,6 +9,7 @@ import {
   deleteMedia,
   type DbMediaRow,
 } from "@/lib/db/media";
+import { Hint } from "@/components/admin/InfoMode";
 
 // /admin/media — upload + manage images, video and files in the shared media
 // library (Supabase "media" bucket + media_library table). Uploads/deletes need
@@ -176,10 +177,12 @@ export default function MediaLibraryClient() {
             {progress && (
               <p className="text-xs text-cream/60">Uploading {progress}</p>
             )}
-            <p className="text-[11px] text-cream/40">
-              Images, video (mp4/webm/mov), PDFs and other files. Large videos
-              may take a moment to upload.
-            </p>
+            <Hint>
+              <p className="text-[11px] text-cream/40">
+                Images, video (mp4/webm/mov), PDFs and other files. Large videos
+                may take a moment to upload.
+              </p>
+            </Hint>
           </div>
         </div>
       </AdminCard>

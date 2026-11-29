@@ -148,6 +148,13 @@ export default function TournamentSchedule() {
     "pool.tournaments.tagline",
     "Doubles, singles and special events, every open night, in date order.",
   );
+  // How the prizes work, in one line. The pot is earned by turnout (founder,
+  // 25 Nov 2026) and capped at the old ladders, so this is the honest headline
+  // for anyone deciding whether to enter.
+  const prizeNote = useContent(
+    "pool.tournaments.prizeNote",
+    "Every entry grows the prize pot: £10 of each £12 doubles entry, £5 of each £6 singles entry, up to £60 a night. It goes to the top three as a bar tab. Singles pays £25, £20 and £15; doubles pays £30, £20 and £10, split between the pair.",
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -249,9 +256,14 @@ export default function TournamentSchedule() {
         </div>
 
         {view === "events" && (
-          <p className="mx-auto mt-4 max-w-md text-center text-xs uppercase tracking-widest text-cream/55">
-            <Editable k="pool.tournaments.tagline">{tagline}</Editable>
-          </p>
+          <>
+            <p className="mx-auto mt-4 max-w-md text-center text-xs uppercase tracking-widest text-cream/55">
+              <Editable k="pool.tournaments.tagline">{tagline}</Editable>
+            </p>
+            <p className="mx-auto mt-3 max-w-xl text-center text-[13px] leading-relaxed text-cream/60">
+              <Editable k="pool.tournaments.prizeNote">{prizeNote}</Editable>
+            </p>
+          </>
         )}
 
         {/* House-rules panel. Shown by the RULES tab, mirrored from the team
@@ -475,6 +487,44 @@ export default function TournamentSchedule() {
                             ? "Free"
                             : formatFee(t.entry_fee_pence)}
                         </div>
+
+                        {/* What's on the table. The pot is EARNED BY TURNOUT
+                            (founder, 25 Nov 2026): £5 a player at singles,
+                            £10 a team at doubles, capped at £60. Stated as the
+                            RULE, never a live count, because how full a night
+                            is stays private (founder, 1 Nov 2026).
+
+                            The RATE is read off the ticket price, not the
+                            category: the fee is the one field that is always
+                            right (£6 singles, £12 doubles, founder 25 Nov
+                            2026), whereas `events.category` and the engine's
+                            `tournaments.tournament_type` can disagree, and did
+                            on every Wednesday from Dec 2026. A night with any
+                            other price just shows the ceiling. */}
+                        {(() => {
+                          const fee = t.entry_fee_pence;
+                          // Stated as a share OF the entry, never as a bare
+                          // "£10 a team", which reads like the price.
+                          const rate =
+                            fee === 1200
+                              ? "£10 of each £12 entry"
+                              : fee === 600
+                                ? "£5 of each £6 entry"
+                                : null;
+                          if (!rate && fee !== 0) return null;
+                          return (
+                            <div className="mt-1.5 text-[11px] leading-snug text-cream/45">
+                              Prize pot:{" "}
+                              {rate && (
+                                <>
+                                  <span className="text-cream/70">{rate}</span>,{" "}
+                                </>
+                              )}
+                              up to <span className="text-cream/70">£60</span>.
+                              The more who play, the bigger it gets.
+                            </div>
+                          );
+                        })()}
 
                         {/* Availability is shown as status only — never a
                             remaining count (founder 1 Nov 2026). "Sold out" /

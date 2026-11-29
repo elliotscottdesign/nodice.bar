@@ -17,6 +17,7 @@ import {
   type TicketKind,
 } from "@/lib/db/tickets";
 
+import { Hint } from "@/components/admin/InfoMode";
 type TicketKindOpt = TicketKind;
 const KIND_OPTS: TicketKindOpt[] = ["adult", "child", "bundle", "other"];
 const CATEGORY_OPTS = ["golf", "pool"] as const;
@@ -244,12 +245,14 @@ export default function TicketsClient() {
         </div>
       )}
 
-      <p className="mt-8 text-xs text-cream/50">
-        <strong>Kind</strong> drives booking rules — children can't be booked
-        without an adult, bundles count as adults. Available days lets you
-        restrict a ticket to a specific weekday (used by Tuesday Hackney's
-        Drink, Golf &amp; Game bundle).
-      </p>
+      <Hint>
+        <p className="mt-8 text-xs text-cream/50">
+          <strong>Kind</strong> drives booking rules — children can't be booked
+          without an adult, bundles count as adults. Available days lets you
+          restrict a ticket to a specific weekday (used by Tuesday Hackney's
+          Drink, Golf &amp; Game bundle).
+        </p>
+      </Hint>
 
       {editing && (
         <TicketModal
