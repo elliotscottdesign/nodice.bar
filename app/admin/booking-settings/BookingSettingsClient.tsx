@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Hint } from "@/components/admin/InfoMode";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
 import { AdminCard } from "@/components/admin/AdminCard";
@@ -127,7 +128,9 @@ export default function BookingSettingsClient() {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <h3 className="font-display text-xl">{meta.title}</h3>
-                      <p className="mt-1 text-sm text-cream/60">{meta.sub}</p>
+                      <Hint>
+                        <p className="mt-1 text-sm text-cream/60">{meta.sub}</p>
+                      </Hint>
                     </div>
                     <button
                       type="button"
