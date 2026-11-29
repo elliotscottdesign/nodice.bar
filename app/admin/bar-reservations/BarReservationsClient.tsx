@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { confirmDialog, alertDialog } from "@/lib/dialog";
 import { AdminCard } from "@/components/admin/AdminCard";
+import { Hint } from "@/components/admin/InfoMode";
 import AddReservationForm from "@/components/admin/AddReservationForm";
 import TimeField from "@/components/admin/TimeField";
 import DatePickerInput from "@/components/admin/DatePickerInput";
@@ -974,9 +975,11 @@ export default function BarReservationsClient({
                         }}
                         className={editInputCls + " mt-1"}
                       />
-                      <p className="mt-1 text-[10px] text-cream/45">
-                        Auto from the pool rate — edit to override.
-                      </p>
+                      <Hint>
+                        <p className="mt-1 text-[10px] text-cream/45">
+                          Auto from the pool rate — edit to override.
+                        </p>
+                      </Hint>
                     </div>
                   </div>
                   <label className="mt-3 flex items-start gap-3 text-sm text-cream/90">
@@ -989,11 +992,17 @@ export default function BarReservationsClient({
                     />
                     <span className={!looksLikeRealEmail(r.email) ? "opacity-50" : undefined}>
                       <span className="font-semibold">Email the customer the pay link now</span>
-                      <span className="mt-0.5 block text-xs text-cream/60">
-                        {looksLikeRealEmail(r.email)
-                          ? `Re-sends ${r.name}'s table confirmation with the pool line + Pay button added (${r.email}).`
-                          : "No real email on this booking — give them the link yourself."}
-                      </span>
+                      {looksLikeRealEmail(r.email) ? (
+                        <Hint>
+                          <span className="mt-0.5 block text-xs text-cream/60">
+                            {`Re-sends ${r.name}'s table confirmation with the pool line + Pay button added (${r.email}).`}
+                          </span>
+                        </Hint>
+                      ) : (
+                        <span className="mt-0.5 block text-xs text-cream/60">
+                          No real email on this booking — give them the link yourself.
+                        </span>
+                      )}
                     </span>
                   </label>
                   <div className="mt-3 flex justify-end gap-2">
@@ -1199,12 +1208,14 @@ function InvitationMaker({
       <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-plonkPink">
         🎟 Invitation maker
       </p>
-      <p className="mb-3 text-[11px] leading-relaxed text-cream/55">
-        The same maker the events use. Give it a name, pick a picture (or several
-        for a grid) and a colour — the venue address sits along the foot. The
-        invitation is kept on this booking, so it&apos;s here when you come back;
-        download it below to send or print.
-      </p>
+      <Hint>
+        <p className="mb-3 text-[11px] leading-relaxed text-cream/55">
+          The same maker the events use. Give it a name, pick a picture (or several
+          for a grid) and a colour — the venue address sits along the foot. The
+          invitation is kept on this booking, so it&apos;s here when you come back;
+          download it below to send or print.
+        </p>
+      </Hint>
 
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="block sm:col-span-2">
@@ -1218,10 +1229,12 @@ function InvitationMaker({
             placeholder="e.g. NAI'S BIRTHDAY"
             className={editInputCls}
           />
-          <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
-            The big headline — usually the birthday person&apos;s name (needn&apos;t
-            match the booking name).
-          </span>
+          <Hint>
+            <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
+              The big headline — usually the birthday person&apos;s name (needn&apos;t
+              match the booking name).
+            </span>
+          </Hint>
         </label>
         <label className="block">
           <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-cream/50">
