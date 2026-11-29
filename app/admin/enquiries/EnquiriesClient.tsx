@@ -104,6 +104,7 @@ import {
 import { setBarReservationStatus } from "@/lib/db/barReservations";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
+import { Hint } from "@/components/admin/InfoMode";
 
 function describe(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
@@ -687,14 +688,16 @@ export default function EnquiriesClient() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl">Enquiries</h1>
-          <p className="mt-1 max-w-2xl text-xs text-cream/55">
-            Every lead in one place. <b className="text-cream/75">New</b> = just
-            in, not actioned · <b className="text-cream/75">Pencilled</b> =
-            replied / holding a date · <b className="text-cream/75">Confirmed</b>{" "}
-            = booked (becomes a real event) · <b className="text-cream/75">Lost</b>{" "}
-            = didn’t go ahead. The red <ClockIcon className="inline" /> clock
-            means it’s been waiting over 24h for a reply.
-          </p>
+          <Hint>
+            <p className="mt-1 max-w-2xl text-xs text-cream/55">
+              Every lead in one place. <b className="text-cream/75">New</b> = just
+              in, not actioned · <b className="text-cream/75">Pencilled</b> =
+              replied / holding a date · <b className="text-cream/75">Confirmed</b>{" "}
+              = booked (becomes a real event) · <b className="text-cream/75">Lost</b>{" "}
+              = didn’t go ahead. The red <ClockIcon className="inline" /> clock
+              means it’s been waiting over 24h for a reply.
+            </p>
+          </Hint>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1318,12 +1321,14 @@ function AiKnowledgeEditor() {
       <p className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
         AI knowledge
       </p>
-      <p className="mt-1 max-w-2xl text-xs text-cream/55">
-        What the <span className="text-plonkTeal">✨ Draft with AI</span> button
-        knows when it writes a reply — venue facts, prices, golf FAQs, house
-        style. Keep it accurate; the AI never invents prices or dates it isn’t
-        given here (it leaves a [bracket] for you instead).
-      </p>
+      <Hint>
+        <p className="mt-1 max-w-2xl text-xs text-cream/55">
+          What the <span className="text-plonkTeal">✨ Draft with AI</span> button
+          knows when it writes a reply — venue facts, prices, golf FAQs, house
+          style. Keep it accurate; the AI never invents prices or dates it isn’t
+          given here (it leaves a [bracket] for you instead).
+        </p>
+      </Hint>
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -1835,11 +1840,13 @@ function SignatureEditor() {
       <p className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
         Email signature
       </p>
-      <p className="mt-1 max-w-2xl text-xs text-cream/55">
-        Replies sign off with <b className="text-cream/75">whoever is logged in</b> —
-        the name below for their login, the shared title, then the footer. Add a
-        row for each staff member (their login email → full name).
-      </p>
+      <Hint>
+        <p className="mt-1 max-w-2xl text-xs text-cream/55">
+          Replies sign off with <b className="text-cream/75">whoever is logged in</b> —
+          the name below for their login, the shared title, then the footer. Add a
+          row for each staff member (their login email → full name).
+        </p>
+      </Hint>
 
       {/* who signs — per login */}
       <div className="mt-3">
@@ -1989,10 +1996,12 @@ function QuickLinksEditor() {
       <p className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
         Quick links
       </p>
-      <p className="mt-1 max-w-2xl text-xs text-cream/55">
-        One-tap “+” buttons in the reply window — drop a ready-made hyperlink
-        (the label is what the customer sees). Drag the ⠿ handle to reorder.
-      </p>
+      <Hint>
+        <p className="mt-1 max-w-2xl text-xs text-cream/55">
+          One-tap “+” buttons in the reply window — drop a ready-made hyperlink
+          (the label is what the customer sees). Drag the ⠿ handle to reorder.
+        </p>
+      </Hint>
       <div className="mt-3 space-y-2">
         {links.map((l, i) => (
           <div
@@ -2363,9 +2372,11 @@ function EnquiryDrawer({
                 placeholder="One point per line…"
                 className={inputCls}
               />
-              <p className="mt-1 text-[9px] text-cream/35">
-                One point per line — they show as bullets.
-              </p>
+              <Hint>
+                <p className="mt-1 text-[9px] text-cream/35">
+                  One point per line — they show as bullets.
+                </p>
+              </Hint>
             </>
           ) : toBullets(notes).length ? (
             <ul className="space-y-1">
@@ -2584,12 +2595,14 @@ function PosterSection({
       </button>
       {open && (
         <div className="space-y-3 px-3 pb-3">
-          <p className="text-[10px] leading-relaxed text-cream/45">
-            The same poster maker the events use — for a party invitation. Fill
-            in the name, date and a picture; the invitation is kept on this CRM
-            entry, so it&apos;s still here when you come back, and you can
-            download it below to send to the customer or print.
-          </p>
+          <Hint>
+            <p className="text-[10px] leading-relaxed text-cream/45">
+              The same poster maker the events use — for a party invitation. Fill
+              in the name, date and a picture; the invitation is kept on this CRM
+              entry, so it&apos;s still here when you come back, and you can
+              download it below to send to the customer or print.
+            </p>
+          </Hint>
 
           {/* The three things that drive the poster — the rest (photo, colour,
               treatment, wording) is in the maker. */}
@@ -2605,10 +2618,12 @@ function PosterSection({
                 placeholder="e.g. NAI'S BIRTHDAY"
                 className="w-full rounded-md border border-cream/20 bg-ink px-3 py-2.5 text-base text-cream placeholder:text-cream/35"
               />
-              <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
-                The big headline. For a birthday this is usually the birthday
-                person&apos;s name — it needn&apos;t match the booking title.
-              </span>
+              <Hint>
+                <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
+                  The big headline. For a birthday this is usually the birthday
+                  person&apos;s name — it needn&apos;t match the booking title.
+                </span>
+              </Hint>
             </label>
             <label className="block">
               <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-cream/50">
@@ -2949,10 +2964,12 @@ function FulfilmentSection({
                 >
                   {bBusy ? "Creating…" : "Create booking"}
                 </button>
-                <p className="text-[10px] text-cream/40">
-                  Writes a real reservation (holds the slot) + a pay link if you
-                  add an amount. Then send the confirmation email below.
-                </p>
+                <Hint>
+                  <p className="text-[10px] text-cream/40">
+                    Writes a real reservation (holds the slot) + a pay link if you
+                    add an amount. Then send the confirmation email below.
+                  </p>
+                </Hint>
               </div>
             )}
           </div>
@@ -3108,9 +3125,11 @@ function FulfilmentSection({
             >
               {copied ? "Copied ✓" : "Copy brief"}
             </button>
-            <span className="text-[10px] text-cream/40">
-              Paste to the staff chat, or print for the pass.
-            </span>
+            <Hint>
+              <span className="text-[10px] text-cream/40">
+                Paste to the staff chat, or print for the pass.
+              </span>
+            </Hint>
           </div>
         </div>
       )}
