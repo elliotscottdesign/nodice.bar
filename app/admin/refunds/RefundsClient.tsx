@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
+import { Hint } from "@/components/admin/InfoMode";
 import { AdminCard } from "@/components/admin/AdminCard";
 import { fmtMoney } from "@/lib/format";
 import { loadVenues, type DbVenue } from "@/lib/db/tickets";
@@ -208,11 +209,13 @@ export default function RefundsClient() {
           )}
         </AdminCard>
 
-        <p className="mt-4 text-xs text-cream/50">
-          Clicking "Refund in Stripe" opens the payment in your Stripe Dashboard
-          so you can refund full or partial there. Once you've refunded, the
-          booking flips to "refunded" automatically (via Stripe webhook).
-        </p>
+        <Hint>
+          <p className="mt-4 text-xs text-cream/50">
+            Clicking "Refund in Stripe" opens the payment in your Stripe Dashboard
+            so you can refund full or partial there. Once you've refunded, the
+            booking flips to "refunded" automatically (via Stripe webhook).
+          </p>
+        </Hint>
       </div>
     </>
   );
