@@ -9,6 +9,7 @@ import {
   updateEmailTemplate,
   type DbEmailTemplate,
 } from "@/lib/db/emails";
+import { Hint } from "@/components/admin/InfoMode";
 
 function describe(err: unknown, fallback: string) {
   if (err instanceof Error) return err.message;
@@ -137,14 +138,16 @@ export default function EmailsClient() {
         </div>
       )}
 
-      <p className="mt-8 text-xs text-cream/50">
-        Available tags depend on the email type — booking confirmations get{" "}
-        <code className="text-cream/85">{"{{first_name}}"}</code>,{" "}
-        <code className="text-cream/85">{"{{slot_time}}"}</code>,{" "}
-        <code className="text-cream/85">{"{{venue_name}}"}</code>,{" "}
-        <code className="text-cream/85">{"{{party_size}}"}</code>,{" "}
-        <code className="text-cream/85">{"{{reference}}"}</code>.
-      </p>
+      <Hint>
+        <p className="mt-8 text-xs text-cream/50">
+          Available tags depend on the email type — booking confirmations get{" "}
+          <code className="text-cream/85">{"{{first_name}}"}</code>,{" "}
+          <code className="text-cream/85">{"{{slot_time}}"}</code>,{" "}
+          <code className="text-cream/85">{"{{venue_name}}"}</code>,{" "}
+          <code className="text-cream/85">{"{{party_size}}"}</code>,{" "}
+          <code className="text-cream/85">{"{{reference}}"}</code>.
+        </p>
+      </Hint>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
+import { Hint } from "@/components/admin/InfoMode";
 
 export const metadata = { title: "Christmas content — No Dice Admin" };
 
@@ -54,7 +55,9 @@ export default function XmasContentPage() {
           >
             <span>
               <span className="font-bold">{s.title}</span>
-              <span className="mt-0.5 block text-xs text-cream/70">{s.blurb}</span>
+              <Hint>
+                <span className="mt-0.5 block text-xs text-cream/70">{s.blurb}</span>
+              </Hint>
             </span>
             <span className="shrink-0 rounded-full bg-plonkTeal px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-white">
               Manage photos →
@@ -63,11 +66,13 @@ export default function XmasContentPage() {
         ))}
       </div>
 
-      <p className="mt-6 rounded-xl border border-cream/10 bg-ink/40 px-5 py-4 text-xs leading-relaxed text-cream/60">
-        Menu <strong>items &amp; prices</strong> on /xmas come from the team hub
-        (team.nodice.bar → 🎄 Xmas tab) — editing them there updates the live page
-        within a minute. This page only controls the photo scrollers.
-      </p>
+      <Hint>
+        <p className="mt-6 rounded-xl border border-cream/10 bg-ink/40 px-5 py-4 text-xs leading-relaxed text-cream/60">
+          Menu <strong>items &amp; prices</strong> on /xmas come from the team hub
+          (team.nodice.bar → 🎄 Xmas tab) — editing them there updates the live page
+          within a minute. This page only controls the photo scrollers.
+        </p>
+      </Hint>
     </>
   );
 }

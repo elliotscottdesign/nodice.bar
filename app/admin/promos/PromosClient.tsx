@@ -15,6 +15,7 @@ import {
   type DbPromoCode,
   type PromoKind,
 } from "@/lib/db/promos";
+import { Hint } from "@/components/admin/InfoMode";
 
 type ModalState =
   | { mode: "create"; draft: DraftPromo }
@@ -259,11 +260,13 @@ export default function PromosClient() {
         </AdminCard>
       )}
 
-      <p className="mt-8 text-xs text-cream/50">
-        Codes are case-sensitive at checkout and stored uppercase. Percentage
-        discounts apply to the subtotal before VAT settlement, fixed-amount
-        discounts come off in pence.
-      </p>
+      <Hint>
+        <p className="mt-8 text-xs text-cream/50">
+          Codes are case-sensitive at checkout and stored uppercase. Percentage
+          discounts apply to the subtotal before VAT settlement, fixed-amount
+          discounts come off in pence.
+        </p>
+      </Hint>
 
       {modal && (
         <PromoModal
