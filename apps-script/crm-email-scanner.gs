@@ -123,6 +123,11 @@ function scanSent() {
     var items = [];
     for (var t = 0; t < threads.length; t++) {
       var msgs = threads[t].getMessages();
+      // Every message id in this thread — lets the CRM match the reply to the
+      // exact enquiry (whose original inbound email id is one of these), even
+      // when the customer has more than one enquiry on the board.
+      var threadMsgIds = [];
+      for (var k = 0; k < msgs.length; k++) threadMsgIds.push(msgs[k].getId());
       for (var m = 0; m < msgs.length; m++) {
         var msg = msgs[m];
         var from = parseEmail_(msg.getFrom());
@@ -136,6 +141,7 @@ function scanSent() {
           items.push({
             to_email: to,
             gmail_message_id: msg.getId(),
+            thread_message_ids: threadMsgIds,
             sent_at: when.toISOString(),
             subject: msg.getSubject() || "",
             body: (msg.getPlainBody() || "").slice(0, 4000)

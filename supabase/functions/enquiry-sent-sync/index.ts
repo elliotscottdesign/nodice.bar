@@ -7,9 +7,19 @@
 // ] }
 //
 // The Gmail scanner reads the Sent folder and posts recent outbound messages
-// here. For each, we find the matching enquiry (by the recipient's email) and
-// append it to the thread as an outbound 'email' message — so a reply typed
-// straight into Gmail shows up in the CRM, and "Needs a reply" clears.
+// here. For each, we find the matching enquiry and append it to the thread as an
+// outbound 'email' message — so a reply typed straight into Gmail shows up in
+// the CRM, and "Needs a reply" clears.
+//
+// Matching (most accurate first):
+//  1. By Gmail THREAD — the scanner sends thread_message_ids (every message id
+//     in the Sent message's Gmail thread). The enquiry whose stored
+//     email_message_id (its original inbound email) is one of those ids is the
+//     exact enquiry this reply belongs to. This is right even when a customer
+//     has several enquiries (older scanners matched the newest by email, which
+//     could attach a reply to the wrong one).
+//  2. Fallback: the most recent enquiry for the recipient's email address (what
+//     older scanner versions send, before this field existed).
 //
 // Dedupe:
 //  - gmail_message_id is unique per enquiry → the same Sent message is never
@@ -45,6 +55,9 @@ type Item = {
   sent_at?: string;
   subject?: string;
   body?: string;
+  // Every Gmail message id in this Sent message's thread (newer scanners).
+  // Used to match the exact enquiry by its original inbound email id.
+  thread_message_ids?: string[];
 };
 
 Deno.serve(async (req) => {
@@ -63,14 +76,34 @@ Deno.serve(async (req) => {
     const sentAt = (it.sent_at ?? "").trim();
     if (!EMAIL_RE.test(to) || !gid || !sentAt) { skipped++; continue; }
 
-    // Most recent enquiry for this customer email.
-    const { data: enq } = await db
-      .from("enquiries")
-      .select("id")
-      .ilike("contact_email", to)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // 1. Exact match by Gmail thread: the enquiry whose original inbound email
+    //    (email_message_id) sits in this Sent message's thread.
+    let enq: { id: string } | null = null;
+    const threadIds = Array.isArray(it.thread_message_ids)
+      ? it.thread_message_ids.filter((x) => typeof x === "string" && x.trim()).slice(0, 100)
+      : [];
+    if (threadIds.length) {
+      const { data: byThread } = await db
+        .from("enquiries")
+        .select("id, created_at")
+        .in("email_message_id", threadIds)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (byThread) enq = { id: byThread.id as string };
+    }
+
+    // 2. Fallback: the most recent enquiry for this customer email.
+    if (!enq) {
+      const { data: byEmail } = await db
+        .from("enquiries")
+        .select("id")
+        .ilike("contact_email", to)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (byEmail) enq = { id: byEmail.id as string };
+    }
     if (!enq) { skipped++; continue; }
 
     // Already captured this exact Sent message?
