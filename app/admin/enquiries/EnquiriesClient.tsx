@@ -102,6 +102,8 @@ import {
   ENQUIRY_TYPE_LABEL,
 } from "@/lib/db/enquiries";
 import { setBarReservationStatus } from "@/lib/db/barReservations";
+import { lockBookingOrder } from "@/lib/db/bookingOrders";
+import BookingPreorder from "@/components/admin/BookingPreorder";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
 
@@ -2736,7 +2738,13 @@ function FulfilmentSection({
   );
   const [bAmount, setBAmount] = useState("");
   const [bBusy, setBBusy] = useState(false);
+  // Bumped to force the pre-order panel to reload its lock state after the
+  // confirmation email locks the order.
+  const [preorderRefresh, setPreorderRefresh] = useState(0);
   const brief = useMemo(() => buildBrief(enquiry), [enquiry]);
+
+  const hasBooking =
+    enquiry.linked_kind === "booking" && !!enquiry.linked_id;
 
   async function createBooking() {
     const party = Number(bParty);
@@ -2801,7 +2809,22 @@ function FulfilmentSection({
     setFMsg("");
     try {
       const r = await sendEnquiryEmail(enquiry.id);
-      setFMsg(`Emailed ${r.sent_to}.`);
+      // The founder's "confirmed - final" moment: sending the client their
+      // confirmation locks the pre-order so the agreed food/packages can't
+      // drift. Idempotent + best-effort — a no-op if there's no order/booking.
+      let lockedNote = "";
+      if (hasBooking && enquiry.linked_id) {
+        try {
+          const o = await lockBookingOrder(enquiry.linked_id);
+          if (o && o.status === "confirmed") {
+            lockedNote = " Pre-order locked as confirmed-final.";
+            setPreorderRefresh((n) => n + 1);
+          }
+        } catch {
+          /* non-fatal — the email still went */
+        }
+      }
+      setFMsg(`Emailed ${r.sent_to}.${lockedNote}`);
       await onReload();
     } catch (e) {
       setFErr(describe(e, "Couldn't send the email."));
@@ -2956,6 +2979,18 @@ function FulfilmentSection({
               </div>
             )}
           </div>
+
+          {/* Pre-order — food / packages / drinks / extras agreed with the
+              office. Flows to the till, the shift warning and the staff
+              profile; locks when the confirmation email is sent. Only once a
+              real booking exists to attach it to. */}
+          {hasBooking && enquiry.linked_id && (
+            <BookingPreorder
+              reservationId={enquiry.linked_id}
+              enquiryId={enquiry.id}
+              refreshKey={preorderRefresh}
+            />
+          )}
 
           {/* Payment — full amount, office-entered, one-click Stripe link */}
           <div>
