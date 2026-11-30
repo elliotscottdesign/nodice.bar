@@ -687,6 +687,71 @@ export default function EventsAdminClient() {
     }
   }
 
+  // Clone an event into a brand-new standalone row (same poster, info, price,
+  // tags, tickets) then open it so the founder just sets the new date. The copy
+  // is NOT part of the original's recurrence series — it stands on its own.
+  async function handleDuplicate(event: DbEvent) {
+    setBusy(true);
+    setErr("");
+    try {
+      const created = await createEvent({
+        name: event.name,
+        description: event.description,
+        external_link: event.external_link,
+        poster_url: event.poster_url,
+        flyer_poster_url: event.flyer_poster_url ?? null,
+        poster_subcopy: event.poster_subcopy ?? null,
+        poster_footer: event.poster_footer ?? null,
+        poster_image_url: event.poster_image_url ?? null,
+        poster_qr_url: event.poster_qr_url ?? null,
+        poster_day_label: event.poster_day_label ?? null,
+        poster_recipe: event.poster_recipe ?? null,
+        ticket_price: event.ticket_price ?? null,
+        category: event.category,
+        subcategory: event.subcategory,
+        event_date: event.event_date,
+        start_time: event.start_time,
+        end_time: event.end_time,
+        recurrence_type: "none",
+        recurrence_parent_id: null,
+        recurrence_nth: null,
+        recurrence_weekday: null,
+        show_on_pool_schedule: event.show_on_pool_schedule,
+        show_on_events_calendar: event.show_on_events_calendar,
+        show_description: event.show_description ?? true,
+        show_on_bar_page: event.show_on_bar_page,
+        requires_ticket: event.requires_ticket,
+        page_style: event.page_style ?? "popup",
+        bookable: event.bookable,
+        max_attendees: event.max_attendees,
+        registration_open: true,
+        blocks_table_bookings: event.blocks_table_bookings,
+      });
+      // Copy any ticket types onto the new event.
+      const srcTickets = ticketsByEvent.get(event.id) ?? [];
+      for (let i = 0; i < srcTickets.length; i++) {
+        const t = srcTickets[i];
+        await createTicketType(created.id, {
+          name: t.name,
+          description: t.description,
+          price_pence: t.price_pence,
+          capacity: t.capacity,
+          available_from: null,
+          available_until: null,
+          sort_order: t.sort_order ?? i * 10,
+          active: t.active,
+        });
+      }
+      await reload();
+      // Open the copy straight away so the date can be changed.
+      setEditingEventId(created.id);
+    } catch (e) {
+      setErr(describe(e, "Couldn't duplicate the event"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDelete(event: DbEvent) {
     if (
       !(await confirmDialog(
@@ -1373,6 +1438,15 @@ export default function EventsAdminClient() {
                         </span>
                       ) : (
                         <>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicate(e)}
+                            disabled={busy}
+                            title="Make a copy of this event to give a new date"
+                            className="rounded-full border border-cream/25 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/70 hover:bg-cream/10"
+                          >
+                            Duplicate
+                          </button>
                           <button
                             type="button"
                             onClick={() => setEditingEventId(e.id)}
