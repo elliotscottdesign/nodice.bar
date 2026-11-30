@@ -1490,7 +1490,7 @@ export default function EventPosterStudio({
                 picture and the date.
               </p>
             </Hint>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-2">
               <label className="block">
                 <span className="mb-1 flex items-center justify-between gap-2 text-[10px] text-cream/45">
                   <span>Information (optional)</span>
