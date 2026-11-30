@@ -1091,7 +1091,29 @@ export async function renderEventPoster({
     }
     y += Math.round(SB * 0.02);
   } else if (d) {
-    line(d.toUpperCase(), 0.044, 0.02);
+    // Event / special posters: the info line now runs over as many lines as
+    // typed. Return starts a new line and a blank line leaves a gap, and each
+    // line is wrapped at a FIXED size so a long line flows to the next line
+    // (instead of shrinking) and every line reads the same. A short single
+    // line is unchanged — it still sits at 0.044.
+    const px = Math.round(SB * 0.044);
+    ctx.font = `${px}px "${FONT_FAMILY}"`;
+    const dlines = d
+      .toUpperCase()
+      .split(/\r?\n/)
+      .flatMap((para) =>
+        para.trim()
+          ? wrapVarying(ctx, para.trim().split(/\s+/), px, () => x1 - x0)
+          : [""],
+      );
+    for (let i = 0; i < dlines.length; i++) {
+      const l = dlines[i];
+      const mm = ctx.measureText(l || "M");
+      if (l) ctx.fillText(l, x0, y + mm.actualBoundingBoxAscent);
+      y += mm.actualBoundingBoxAscent + mm.actualBoundingBoxDescent;
+      if (i < dlines.length - 1) y += Math.round(px * 0.14);
+    }
+    y += Math.round(SB * 0.02);
   }
   // Optional price line, a touch bigger — it's a selling point, not a footnote.
   // When the price is shown as the top-right circle (priceBadge) it is NOT

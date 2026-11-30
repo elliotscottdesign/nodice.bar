@@ -1493,7 +1493,7 @@ export default function EventPosterStudio({
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 flex items-center justify-between gap-2 text-[10px] text-cream/45">
-                  <span>One short line (optional)</span>
+                  <span>Information (optional)</span>
                   <button
                     type="button"
                     onClick={() => setShowDetail((v) => !v)}
@@ -1507,16 +1507,19 @@ export default function EventPosterStudio({
                     {showDetail ? "● On" : "Off"}
                   </button>
                 </span>
-                <input
+                <textarea
                   value={detail}
                   disabled={!showDetail}
                   onChange={(e) => {
                     setDetailTouched(true);
                     setDetail(e.target.value);
                   }}
-                  maxLength={70}
-                  placeholder="e.g. Prizes all night"
-                  className={`w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-xs text-cream placeholder:text-cream/35 ${
+                  rows={4}
+                  maxLength={300}
+                  placeholder={
+                    "Type as much as you like — it wraps onto the poster.\nPress Return for a new line, or leave a blank line for a gap."
+                  }
+                  className={`w-full resize-y rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-xs leading-relaxed text-cream placeholder:text-cream/35 ${
                     showDetail ? "" : "opacity-40"
                   }`}
                 />
