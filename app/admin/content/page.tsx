@@ -1,6 +1,7 @@
 import Link from "next/link";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { AdminCard } from "@/components/admin/AdminCard";
+import { Hint } from "@/components/admin/InfoMode";
 
 export const metadata = { title: "Site Content — No Dice Admin" };
 
@@ -200,9 +201,11 @@ export default function ContentLandingPage() {
                   const inner = (
                     <>
                       <p className="font-display text-lg">{item.label}</p>
-                      <p className="mt-1 text-xs text-cream/60">
-                        {item.description}
-                      </p>
+                      <Hint>
+                        <p className="mt-1 text-xs text-cream/60">
+                          {item.description}
+                        </p>
+                      </Hint>
                     </>
                   );
                   // External (team-hub) editors open in a new tab; internal
@@ -230,11 +233,13 @@ export default function ContentLandingPage() {
       </div>
 
       <AdminCard>
-        <p className="px-5 py-4 text-xs text-cream/55">
-          Don't see a page or field you need to edit? Add a row to the{" "}
-          <code>page_content</code> table in Supabase (or message the dev) and
-          it'll appear here.
-        </p>
+        <Hint>
+          <p className="px-5 py-4 text-xs text-cream/55">
+            Don't see a page or field you need to edit? Add a row to the{" "}
+            <code>page_content</code> table in Supabase (or message the dev) and
+            it'll appear here.
+          </p>
+        </Hint>
       </AdminCard>
     </>
   );

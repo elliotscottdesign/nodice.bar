@@ -5,6 +5,7 @@ import { confirmDialog } from "@/lib/dialog";
 import Link from "next/link";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
+import { Hint } from "@/components/admin/InfoMode";
 import { AdminCard } from "@/components/admin/AdminCard";
 import DatePickerInput from "@/components/admin/DatePickerInput";
 import {
@@ -218,10 +219,12 @@ function GeneralTab({
       <AdminCard>
         <div className="p-5">
           <h3 className="font-display text-xl">Master switch</h3>
-          <p className="mt-1 text-sm text-cream/60">
-            Off = customer sees the closed message instead of the booking form.
-            Toggle without touching anything else when bookings pause briefly.
-          </p>
+          <Hint>
+            <p className="mt-1 text-sm text-cream/60">
+              Off = customer sees the closed message instead of the booking form.
+              Toggle without touching anything else when bookings pause briefly.
+            </p>
+          </Hint>
           <div className="mt-5 flex items-center gap-4">
             <button
               type="button"
@@ -252,10 +255,12 @@ function GeneralTab({
       <AdminCard>
         <div className="p-5">
           <h3 className="font-display text-xl">Booking length & party size</h3>
-          <p className="mt-1 text-sm text-cream/60">
-            Customers pick a slot length between the min and max in steps of the
-            step size. e.g. 30 / 30 / 60 / 30 = "30 or 60 minute" options.
-          </p>
+          <Hint>
+            <p className="mt-1 text-sm text-cream/60">
+              Customers pick a slot length between the min and max in steps of the
+              step size. e.g. 30 / 30 / 60 / 30 = "30 or 60 minute" options.
+            </p>
+          </Hint>
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <NumField
               label="Slot length (min)"
@@ -309,9 +314,11 @@ function GeneralTab({
       <AdminCard>
         <div className="p-5">
           <h3 className="font-display text-xl">Customer-facing copy</h3>
-          <p className="mt-1 text-sm text-cream/60">
-            Headers on the public booking page. Leave blank to use the default.
-          </p>
+          <Hint>
+            <p className="mt-1 text-sm text-cream/60">
+              Headers on the public booking page. Leave blank to use the default.
+            </p>
+          </Hint>
           <div className="mt-5 space-y-4">
             <Field
               label="Eyebrow (small line above title)"
@@ -409,11 +416,13 @@ function HoursTab({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-cream/65">
-        The recurring weekly pattern. Multiple rows on one day = split shift.
-        No row on a day = closed all day. One-off changes go in the
-        <strong className="text-plonkTeal"> Date overrides</strong> tab.
-      </p>
+      <Hint>
+        <p className="text-sm text-cream/65">
+          The recurring weekly pattern. Multiple rows on one day = split shift.
+          No row on a day = closed all day. One-off changes go in the
+          <strong className="text-plonkTeal"> Date overrides</strong> tab.
+        </p>
+      </Hint>
 
       {[0, 1, 2, 3, 4, 5, 6].map((dow) => {
         const hoursToday = cfg.hours.filter((h) => h.day_of_week === dow);
@@ -528,15 +537,17 @@ function PricesTab({
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-4">
-        <p className="text-sm text-cream/65">
-          Each window says "on these days, between these times, charge X per
-          30 mins." When multiple match a slot, the highest priority wins.
-          Mark one as default — it's the fallback if nothing else matches.
-        </p>
+        <Hint>
+          <p className="text-sm text-cream/65">
+            Each window says "on these days, between these times, charge X per
+            30 mins." When multiple match a slot, the highest priority wins.
+            Mark one as default — it's the fallback if nothing else matches.
+          </p>
+        </Hint>
         <button
           type="button"
           onClick={() => setShowAdd(true)}
-          className="shrink-0 rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90"
+          className="ml-auto shrink-0 rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90"
         >
           + Add window
         </button>
@@ -890,15 +901,17 @@ function OverridesTab({
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-4">
-        <p className="text-sm text-cream/65">
-          One-off date changes. Use 'Closed' to block a day entirely (e.g.
-          private hire, bank holiday). Use 'Special hours' to open at
-          different times than the weekly pattern (e.g. a one-off matinée).
-        </p>
+        <Hint>
+          <p className="text-sm text-cream/65">
+            One-off date changes. Use 'Closed' to block a day entirely (e.g.
+            private hire, bank holiday). Use 'Special hours' to open at
+            different times than the weekly pattern (e.g. a one-off matinée).
+          </p>
+        </Hint>
         <button
           type="button"
           onClick={() => setShowAdd(true)}
-          className="shrink-0 rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90"
+          className="ml-auto shrink-0 rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90"
         >
           + Add override
         </button>

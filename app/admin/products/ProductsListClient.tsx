@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
+import { Hint } from "@/components/admin/InfoMode";
 import { AdminCard } from "@/components/admin/AdminCard";
 import {
   loadBookableProducts,
@@ -114,17 +115,19 @@ export default function ProductsListClient() {
         </div>
       )}
 
-      <div className="mt-10 rounded-xl border border-cream/10 bg-ink/30 p-5 text-sm text-cream/70">
-        <p className="text-xs font-bold uppercase tracking-widest text-cream/50">
-          About this page
-        </p>
-        <p className="mt-2">
-          New products (e.g. another bookable surface) need a row added in
-          Supabase — the public booking pages and Stripe Edge Functions both
-          read by product ID, so adding a new one is a code + DB job, not a
-          UI-only one.
-        </p>
-      </div>
+      <Hint>
+        <div className="mt-10 rounded-xl border border-cream/10 bg-ink/30 p-5 text-sm text-cream/70">
+          <p className="text-xs font-bold uppercase tracking-widest text-cream/50">
+            About this page
+          </p>
+          <p className="mt-2">
+            New products (e.g. another bookable surface) need a row added in
+            Supabase — the public booking pages and Stripe Edge Functions both
+            read by product ID, so adding a new one is a code + DB job, not a
+            UI-only one.
+          </p>
+        </div>
+      </Hint>
     </>
   );
 }

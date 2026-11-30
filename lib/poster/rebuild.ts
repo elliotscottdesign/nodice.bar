@@ -153,6 +153,7 @@ export async function drawPosterFromRecipe(
     colour,
     treatment: recipe.treatment ?? "scatter",
     titleScale: recipe.titleSize ?? 1,
+    bodyScale: recipe.bodySize ?? 1,
     imgs: imgs.length ? imgs : null,
   };
 

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
+import { Hint } from "@/components/admin/InfoMode";
 import { AdminCard } from "@/components/admin/AdminCard";
 import { DAY_LABELS } from "@/lib/format";
 import { loadVenues, type DbVenue } from "@/lib/db/tickets";
@@ -120,13 +121,15 @@ export default function HoursClient() {
         </div>
       )}
 
-      <p className="mt-8 text-xs text-cream/50">
-        Holidays and one-off closures are handled separately on the{" "}
-        <a href="/admin/closed" className="underline">
-          Closed Dates
-        </a>{" "}
-        page.
-      </p>
+      <Hint>
+        <p className="mt-8 text-xs text-cream/50">
+          Holidays and one-off closures are handled separately on the{" "}
+          <a href="/admin/closed" className="underline">
+            Closed Dates
+          </a>{" "}
+          page.
+        </p>
+      </Hint>
 
       {editing && (
         <EditHoursModal

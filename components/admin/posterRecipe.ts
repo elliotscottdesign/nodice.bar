@@ -27,6 +27,8 @@ export type PosterRecipe = {
   treatment?: PosterTreatment;
   /** Headline size dial; the engine clamps it, 1 = standard. */
   titleSize?: number;
+  /** Deal info-block text size dial; the engine clamps it, 1 = standard. */
+  bodySize?: number;
   /** The short line under the headline. */
   detail?: string;
   /** Price wording as typed. */
@@ -85,6 +87,7 @@ export function parseRecipe(
     treatment:
       t === "scatter" || t === "natural" || t === "whites" ? t : undefined,
     titleSize: num(raw.titleSize, 0.5, 2),
+    bodySize: num(raw.bodySize, 0.5, 2),
     detail: str(raw.detail),
     price: str(raw.price),
     photos: photos && photos.length ? photos : undefined,

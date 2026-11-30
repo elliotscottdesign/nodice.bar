@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Hint } from "@/components/admin/InfoMode";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
 import { AdminCard } from "@/components/admin/AdminCard";
@@ -158,9 +159,11 @@ export default function CustomersClient() {
         </AdminCard>
       )}
 
-      <p className="mt-6 text-xs text-cream/50">
-        Customer rows are aggregated by email from confirmed bookings.
-      </p>
+      <Hint>
+        <p className="mt-6 text-xs text-cream/50">
+          Customer rows are aggregated by email from confirmed bookings.
+        </p>
+      </Hint>
     </>
   );
 }
