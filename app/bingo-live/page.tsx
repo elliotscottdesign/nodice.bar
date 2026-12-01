@@ -358,9 +358,9 @@ export default function BingoLivePage() {
                         return (
                           <div
                             key={n}
-                            className="flex aspect-square items-center justify-center rounded-md font-display tabular-nums transition-all duration-300"
+                            className="flex aspect-square items-center justify-center overflow-hidden rounded-md font-display leading-none tabular-nums transition-all duration-300"
                             style={{
-                              fontSize: "clamp(0.7rem, 1.6vw, 1.9rem)",
+                              fontSize: "clamp(1.1rem, 2.5vw, 3.2rem)",
                               background: "#050505",
                               color: on ? PINK : "rgba(242,235,217,0.18)",
                               border: on
