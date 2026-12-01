@@ -1,7 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "@/lib/dialog";
+import {
+  adminGetPromoters,
+  adminAssignPromoter,
+  adminUnassignPromoter,
+  adminResendPromoter,
+  adminReplyPromoterNote,
+  adminGetPromoterMenu,
+  adminPublishPromoterMenu,
+  type AdminEventPromoters,
+  type MenuState,
+} from "@/lib/db/promoter";
 import { createPortal } from "react-dom";
 import MediaPicker from "@/components/admin/MediaPicker";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
@@ -9,6 +20,7 @@ import PosterDownloads from "@/components/admin/PosterDownloads";
 import DatePickerInput from "@/components/admin/DatePickerInput";
 import Notice from "@/components/Notice";
 import { isDealEvent } from "@/lib/db/calendarEvents";
+import { shortPathFor } from "@/lib/eventSlug";
 import {
   rebuildPosterFromRecipe,
   recipeIsRebuildable,
@@ -64,6 +76,7 @@ import {
 import { loadDjNightsInRange, isDjEvent } from "@/lib/db/djNights";
 import type { DbCalendarEvent } from "@/lib/db/calendarEvents";
 
+import { Hint } from "@/components/admin/InfoMode";
 // DJ nights live in the DJ booking system and auto-feed onto the public
 // calendar — they're NOT rows in the events table. For the backend CRM view we
 // pull that feed in READ-ONLY so "All events" really shows everything live
@@ -674,6 +687,71 @@ export default function EventsAdminClient() {
     }
   }
 
+  // Clone an event into a brand-new standalone row (same poster, info, price,
+  // tags, tickets) then open it so the founder just sets the new date. The copy
+  // is NOT part of the original's recurrence series — it stands on its own.
+  async function handleDuplicate(event: DbEvent) {
+    setBusy(true);
+    setErr("");
+    try {
+      const created = await createEvent({
+        name: event.name,
+        description: event.description,
+        external_link: event.external_link,
+        poster_url: event.poster_url,
+        flyer_poster_url: event.flyer_poster_url ?? null,
+        poster_subcopy: event.poster_subcopy ?? null,
+        poster_footer: event.poster_footer ?? null,
+        poster_image_url: event.poster_image_url ?? null,
+        poster_qr_url: event.poster_qr_url ?? null,
+        poster_day_label: event.poster_day_label ?? null,
+        poster_recipe: event.poster_recipe ?? null,
+        ticket_price: event.ticket_price ?? null,
+        category: event.category,
+        subcategory: event.subcategory,
+        event_date: event.event_date,
+        start_time: event.start_time,
+        end_time: event.end_time,
+        recurrence_type: "none",
+        recurrence_parent_id: null,
+        recurrence_nth: null,
+        recurrence_weekday: null,
+        show_on_pool_schedule: event.show_on_pool_schedule,
+        show_on_events_calendar: event.show_on_events_calendar,
+        show_description: event.show_description ?? true,
+        show_on_bar_page: event.show_on_bar_page,
+        requires_ticket: event.requires_ticket,
+        page_style: event.page_style ?? "popup",
+        bookable: event.bookable,
+        max_attendees: event.max_attendees,
+        registration_open: true,
+        blocks_table_bookings: event.blocks_table_bookings,
+      });
+      // Copy any ticket types onto the new event.
+      const srcTickets = ticketsByEvent.get(event.id) ?? [];
+      for (let i = 0; i < srcTickets.length; i++) {
+        const t = srcTickets[i];
+        await createTicketType(created.id, {
+          name: t.name,
+          description: t.description,
+          price_pence: t.price_pence,
+          capacity: t.capacity,
+          available_from: null,
+          available_until: null,
+          sort_order: t.sort_order ?? i * 10,
+          active: t.active,
+        });
+      }
+      await reload();
+      // Open the copy straight away so the date can be changed.
+      setEditingEventId(created.id);
+    } catch (e) {
+      setErr(describe(e, "Couldn't duplicate the event"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDelete(event: DbEvent) {
     if (
       !(await confirmDialog(
@@ -768,6 +846,15 @@ export default function EventsAdminClient() {
                 onChange={(e) => setExternalLink(e.target.value)}
                 className={inputCls}
               />
+              <Hint>
+                <p className="mt-1.5 text-xs leading-snug text-cream">
+                  Leave this BLANK to sell tickets or take sign-ups on our own
+                  event page. Only fill it in if tickets are sold somewhere else
+                  (Eventbrite, RA, the organiser&apos;s site), because the
+                  &ldquo;Get tickets&rdquo; button will send people there instead.
+                  To credit a host, put their Instagram in the description.
+                </p>
+              </Hint>
             </Field>
 
             <Field label="Poster / artwork (image or GIF)">
@@ -925,11 +1012,13 @@ export default function EventsAdminClient() {
                 />
               </div>
               {blocksTableBookings && (
-                <p className="mt-2 text-xs text-cream/55">
-                  Customers booking a free table for that day will be
-                  shown a message and redirected to the right booking
-                  page instead.
-                </p>
+                <Hint>
+                  <p className="mt-2 text-xs text-cream/55">
+                    Customers booking a free table for that day will be
+                    shown a message and redirected to the right booking
+                    page instead.
+                  </p>
+                </Hint>
               )}
             </Field>
           </Section>
@@ -1047,6 +1136,7 @@ export default function EventsAdminClient() {
               value={pageStyle}
               onChange={setPageStyle}
               isDeal={isDealEvent(category, subcategory)}
+              eventName={name}
             />
           </Section>
 
@@ -1366,6 +1456,15 @@ export default function EventsAdminClient() {
                         </span>
                       ) : (
                         <>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicate(e)}
+                            disabled={busy}
+                            title="Make a copy of this event to give a new date"
+                            className="rounded-full border border-cream/25 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/70 hover:bg-cream/10"
+                          >
+                            Duplicate
+                          </button>
                           <button
                             type="button"
                             onClick={() => setEditingEventId(e.id)}
@@ -1975,7 +2074,9 @@ function EditEventModal({
           {/* Optional link out — Eventbrite, Resident Advisor, Ticket
               Tailor, an organiser's own page, anything. When set, the
               /events card's button sends people here instead of the
-              inline booking form. */}
+              inline booking form — so it must stay BLANK for our own
+              ticketing (Paper Christmas, 26 Nov 2026, pointed at Instagram
+              and nobody could buy). */}
           <ModalField label="Ticket / external link (optional)">
             <input
               type="url"
@@ -1984,6 +2085,15 @@ function EditEventModal({
               onChange={(ev) => setExternalLink(ev.target.value)}
               className={modalInputCls}
             />
+            <Hint>
+              <p className="mt-1.5 text-xs leading-snug text-cream">
+                Leave this BLANK to sell tickets or take sign-ups on our own
+                event page. Only fill it in if tickets are sold somewhere else
+                (Eventbrite, RA, the organiser&apos;s site), because the
+                &ldquo;Get tickets&rdquo; button will send people there instead.
+                To credit a host, put their Instagram in the description.
+              </p>
+            </Hint>
           </ModalField>
 
           {/* Poster artwork — parity with the create form so the
@@ -2202,30 +2312,38 @@ function EditEventModal({
             </div>
             {isSeriesParent && (
               <>
-                <p className="mt-2 text-[11px] text-amber-200/80">
-                  Master of a repeating series — changes here apply to
-                  every date in the series, except any you&rsquo;ve edited
-                  on their own.
-                </p>
-                <p className="mt-2 text-[11px] text-cream/60">
-                  Changing the frequency rewrites this row only; future
-                  occurrences already in the DB aren&rsquo;t touched. To
-                  regenerate them, delete the future dates first, then save
-                  with the new pattern.
-                </p>
+                <Hint>
+                  <p className="mt-2 text-[11px] text-amber-200/80">
+                    Master of a repeating series — changes here apply to
+                    every date in the series, except any you&rsquo;ve edited
+                    on their own.
+                  </p>
+                </Hint>
+                <Hint>
+                  <p className="mt-2 text-[11px] text-cream/60">
+                    Changing the frequency rewrites this row only; future
+                    occurrences already in the DB aren&rsquo;t touched. To
+                    regenerate them, delete the future dates first, then save
+                    with the new pattern.
+                  </p>
+                </Hint>
               </>
             )}
             {isChildInstance && !event.recurrence_overridden && (
               <>
-                <p className="mt-2 text-[11px] text-amber-200/80">
-                  Editing this date changes only this one — it&rsquo;ll then
-                  stop following the series master.
-                </p>
-                <p className="mt-2 text-[11px] text-cream/60">
-                  Saving a different pattern here <strong>detaches this
-                  date from the series</strong> — the other future dates
-                  in the original series are left alone.
-                </p>
+                <Hint>
+                  <p className="mt-2 text-[11px] text-amber-200/80">
+                    Editing this date changes only this one — it&rsquo;ll then
+                    stop following the series master.
+                  </p>
+                </Hint>
+                <Hint>
+                  <p className="mt-2 text-[11px] text-cream/60">
+                    Saving a different pattern here <strong>detaches this
+                    date from the series</strong> — the other future dates
+                    in the original series are left alone.
+                  </p>
+                </Hint>
               </>
             )}
             {isChildInstance && event.recurrence_overridden && (
@@ -2288,6 +2406,7 @@ function EditEventModal({
             value={pageStyle}
             onChange={setPageStyle}
             isDeal={isDealEvent(category, subcategory)}
+            eventName={name}
           />
         </div>
 
@@ -2389,6 +2508,8 @@ function EditEventModal({
           </div>
         </div>
 
+        <PromoterPanel event={event} />
+
         {err && (
           <Notice variant="error" className="mx-6 mb-4">
             {err}
@@ -2435,6 +2556,346 @@ function EditEventModal({
       )}
     </div>,
     document.body,
+  );
+}
+
+// =============================================================
+// PromoterPanel — assign a promoter to this event (events builder)
+// =============================================================
+// Self-contained: its own load + save, so the modal's existing save() is left
+// untouched. Type the promoter's email / name / password and "Save & send
+// login" emails them their portal details right away (founder: "the moment I
+// save their details"). Also shows the promoter's notes thread so the office
+// can read + reply to their requests, and a resend-login / remove control.
+// Writes go through the `promoter` edge function (admin-authorised by the
+// signed-in staffer's Supabase session), never direct to the tables.
+function PromoterPanel({ event }: { event: DbEvent }) {
+  const [data, setData] = useState<AdminEventPromoters | null>(null);
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [reply, setReply] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  // Chef pop-up menu (food events only) — the submitted menu + publish control.
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [pubBusy, setPubBusy] = useState(false);
+  const [pubMsg, setPubMsg] = useState<string | null>(null);
+  const isFood = event.category === "food_event";
+
+  const refresh = useCallback(async () => {
+    try {
+      const r = await adminGetPromoters(event.id);
+      setData(r);
+      const first = r.promoters[0];
+      if (first) {
+        setEmail((e) => e || first.email);
+        setName((n) => n || first.name || "");
+      }
+      if (event.category === "food_event") {
+        try { setMenu(await adminGetPromoterMenu(event.id)); } catch { /* no menu yet */ }
+      }
+    } catch (e) {
+      setErr(describe(e, "Couldn't load promoter info."));
+    }
+  }, [event.id, event.category]);
+
+  async function publishMenu() {
+    setPubBusy(true);
+    setPubMsg(null);
+    setErr(null);
+    try {
+      const r = await adminPublishPromoterMenu(event.id);
+      setPubMsg(
+        `Published to On A Roll as a parked pop-up (${r.sectionId}). Flip it live in 🍔 Menu / Hours on the day.`,
+      );
+      try { setMenu(await adminGetPromoterMenu(event.id)); } catch { /* ignore */ }
+    } catch (e) {
+      setErr(describe(e, "Couldn't publish the menu."));
+    } finally {
+      setPubBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (open && data === null) refresh();
+  }, [open, data, refresh]);
+
+  const assigned = data?.promoters?.[0] ?? null;
+  const notes = data?.notes ?? [];
+
+  async function saveAndSend() {
+    setErr(null);
+    setMsg(null);
+    if (!email.trim()) {
+      setErr("Enter the promoter's email.");
+      return;
+    }
+    if (!assigned && !password.trim()) {
+      setErr("Set a password for the promoter (they'll use it to log in).");
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await adminAssignPromoter(event.id, email.trim(), name.trim(), password.trim());
+      setPassword("");
+      setMsg(
+        r.emailed
+          ? "Saved — login emailed to the promoter."
+          : `Saved, but the email didn't send (${r.emailError || "unknown"}). You can Resend.`,
+      );
+      await refresh();
+    } catch (e) {
+      setErr(describe(e, "Couldn't save the promoter."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resend() {
+    if (!assigned) return;
+    setErr(null);
+    setMsg(null);
+    setBusy(true);
+    try {
+      const r = await adminResendPromoter(assigned.email);
+      setMsg(r.ok ? "Login link re-sent." : `Couldn't send (${r.emailError || "unknown"}).`);
+    } catch (e) {
+      setErr(describe(e, "Couldn't resend."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!assigned) return;
+    if (!(await confirmDialog(`Remove ${assigned.email} as promoter of this event?`))) return;
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      await adminUnassignPromoter(event.id, assigned.email);
+      setEmail("");
+      setName("");
+      await refresh();
+      setMsg("Promoter removed from this event.");
+    } catch (e) {
+      setErr(describe(e, "Couldn't remove the promoter."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendReply() {
+    if (!reply.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await adminReplyPromoterNote(event.id, reply.trim());
+      setReply("");
+      await refresh();
+    } catch (e) {
+      setErr(describe(e, "Couldn't send reply."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const unreadFromPromoter = notes.filter((n) => n.author === "promoter" && !n.read_at).length;
+
+  return (
+    <div className="mx-6 mb-4 rounded-xl border border-cream/10 bg-ink/30">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-4 py-3 text-left"
+      >
+        <span className="text-xs font-bold uppercase tracking-wider text-cream/85">
+          🎫 Promoter
+          {assigned && <span className="ml-2 font-normal text-cream/50">· {assigned.email}</span>}
+          {unreadFromPromoter > 0 && (
+            <span className="ml-2 rounded-full bg-plonkPink px-2 py-0.5 text-[10px] text-white">
+              {unreadFromPromoter} new note{unreadFromPromoter === 1 ? "" : "s"}
+            </span>
+          )}
+        </span>
+        <span className="text-cream/40">{open ? "▲" : "▼"}</span>
+      </button>
+
+      {open && (
+        <div className="space-y-4 border-t border-cream/10 px-4 py-4">
+          <Hint>
+            <p className="text-[11px] leading-relaxed text-cream/45">
+              Give the promoter a login to watch their ticket sales live and grab their ticket link.
+              Saving emails them their details straight away.
+            </p>
+          </Hint>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className={labelCls}>Promoter email</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="dj@email.com"
+                className={modalInputCls}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Name</label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Siclano"
+                className={modalInputCls}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>
+                {assigned ? "New password (optional)" : "Password"}
+              </label>
+              <input
+                type="text"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={assigned ? "leave blank to keep" : "set a password"}
+                className={modalInputCls}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={saveAndSend}
+              disabled={busy}
+              className="rounded-full bg-plonkPink px-5 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-plonkPink/90 disabled:opacity-50"
+            >
+              {busy ? "Working…" : assigned ? "Save & email login" : "Save & send login"}
+            </button>
+            {assigned && (
+              <>
+                <button
+                  type="button"
+                  onClick={resend}
+                  disabled={busy}
+                  className="rounded-full border border-cream/20 px-4 py-2 text-xs font-bold uppercase tracking-wider text-cream/80 hover:bg-cream/5 disabled:opacity-50"
+                >
+                  Resend login
+                </button>
+                <button
+                  type="button"
+                  onClick={remove}
+                  disabled={busy}
+                  className="rounded-full border border-red-400/30 px-4 py-2 text-xs font-bold uppercase tracking-wider text-red-400/80 hover:bg-red-400/5 disabled:opacity-50"
+                >
+                  Remove
+                </button>
+                <span className="text-[11px] text-cream/40">
+                  {assigned.welcome_sent_at
+                    ? `Login sent ${formatDate(assigned.welcome_sent_at.slice(0, 10))}`
+                    : "Login not yet sent"}
+                </span>
+              </>
+            )}
+          </div>
+
+          {msg && <p className="text-xs text-plonkTeal">{msg}</p>}
+          {err && <p className="text-xs text-red-400">{err}</p>}
+
+          {/* Chef pop-up menu — review + publish to On A Roll (food events) */}
+          {isFood && (
+            <div className="space-y-2 border-t border-cream/10 pt-3">
+              <div className="flex items-center justify-between">
+                <p className={labelCls}>🍔 Pop-up menu</p>
+                {menu && (
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+                    {menu.status === "published" ? "Published" : menu.status === "submitted" ? "Submitted" : "Draft"}
+                  </span>
+                )}
+              </div>
+              {!menu || menu.doc.dishes.length === 0 ? (
+                <p className="text-xs text-cream/45">The chef hasn&apos;t built a menu yet — it&apos;ll show here when they submit one.</p>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    {menu.doc.dishes.map((d) => (
+                      <div key={d.id} className="flex items-baseline justify-between gap-3 rounded-md bg-ink/50 px-3 py-1.5 text-xs">
+                        <span className="min-w-0 flex-1 truncate text-cream/90">
+                          {d.name || "—"}
+                          {Object.keys(d.allergens || {}).length > 0 && (
+                            <span className="ml-2 text-[10px] text-amber-400/80">
+                              {Object.keys(d.allergens).join(", ")}
+                            </span>
+                          )}
+                        </span>
+                        {d.qty ? <span className="shrink-0 text-cream/40">×{d.qty}</span> : null}
+                        <span className="shrink-0 text-cream/70">{d.sell_pence ? formatPence(d.sell_pence) : "—"}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={publishMenu}
+                    disabled={pubBusy}
+                    className="rounded-full bg-plonkTeal px-5 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:brightness-110 disabled:opacity-50"
+                  >
+                    {pubBusy ? "Publishing…" : menu.status === "published" ? "Re-publish to On A Roll" : "Publish to On A Roll"}
+                  </button>
+                  {pubMsg && <p className="text-xs text-plonkTeal">{pubMsg}</p>}
+                  <Hint>
+                    <p className="text-[10px] leading-relaxed text-cream/35">
+                      Adds a parked pop-up group to the On A Roll menu. Turn it on for the night in 🍔 Menu or the Hours tab; park it after.
+                    </p>
+                  </Hint>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Notes thread from the promoter */}
+          {notes.length > 0 && (
+            <div className="space-y-2 border-t border-cream/10 pt-3">
+              <p className={labelCls}>Notes from this promoter</p>
+              {notes.map((n) => (
+                <div
+                  key={n.id}
+                  className={`rounded-lg px-3 py-2 text-xs ${
+                    n.author === "office" ? "bg-plonkPink/10 text-cream/85" : "bg-ink/50 text-cream/80"
+                  }`}
+                >
+                  <p className="mb-0.5 text-[10px] font-bold uppercase tracking-widest text-cream/40">
+                    {n.author === "office" ? "You" : "Promoter"} · {formatDate(n.created_at.slice(0, 10))}
+                  </p>
+                  <p className="whitespace-pre-wrap">{n.body}</p>
+                </div>
+              ))}
+              <div className="flex items-end gap-2">
+                <textarea
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value)}
+                  rows={2}
+                  placeholder="Reply to the promoter…"
+                  className={`${modalInputCls} resize-none`}
+                />
+                <button
+                  type="button"
+                  onClick={sendReply}
+                  disabled={busy || !reply.trim()}
+                  className="shrink-0 rounded-full border border-cream/20 px-4 py-2 text-xs font-bold uppercase tracking-wider text-cream/80 hover:bg-cream/5 disabled:opacity-40"
+                >
+                  Reply
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2563,12 +3024,18 @@ function PageStyleSelector({
   value,
   onChange,
   isDeal,
+  eventName,
 }: {
   value: "popup" | "page";
   onChange: (v: "popup" | "page") => void;
   isDeal: boolean;
+  eventName?: string;
 }) {
   const effective = isDeal ? "popup" : value;
+  // Short share link — nodice.bar/<nameofevent> (lib/eventSlug.ts).
+  const short = shortPathFor(eventName);
+  const shortUrl = short ? `nodice.bar${short.replace(/\/$/, "")}` : "";
+  const [copied, setCopied] = useState(false);
   const opt = (
     key: "popup" | "page",
     title: string,
@@ -2598,11 +3065,58 @@ function PageStyleSelector({
         {opt("popup", "Pop-up", "Quick share card — poster, details, tickets.", false)}
         {opt("page", "Full page", "Long-form page with a big hero and write-up.", isDeal)}
       </div>
-      <p className="mt-2 text-xs text-cream/45">
-        {isDeal
-          ? "Deals always show as a pop-up."
-          : "Both open at the same shareable link (/event?o=…)."}
-      </p>
+      <Hint>
+        <p className="mt-2 text-xs text-cream/45">
+          {isDeal
+            ? "Deals always show as a pop-up."
+            : "Both open at the same shareable link."}
+        </p>
+      </Hint>
+      {eventName !== undefined && (
+        <div className="mt-3 rounded-xl border border-cream/15 bg-ink/40 p-3">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-cream/50">
+            Share link
+          </div>
+          {shortUrl ? (
+            <>
+              <div className="mt-1 flex items-center gap-2">
+                <span className="truncate text-sm font-bold text-cream">
+                  {shortUrl}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(`https://${shortUrl}`)
+                      .then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1500);
+                      })
+                      .catch(() => {});
+                  }}
+                  className="shrink-0 rounded-full border border-cream/25 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-cream hover:border-cream/50"
+                >
+                  {copied ? "Copied ✓" : "Copy"}
+                </button>
+              </div>
+              <Hint>
+                <p className="mt-1 text-xs text-cream/45">
+                  Made from the event name. A repeating event&apos;s link always
+                  opens its next date. New events work straight away.
+                </p>
+              </Hint>
+            </>
+          ) : (
+            <Hint>
+              <p className="mt-1 text-xs text-cream/45">
+                {eventName?.trim()
+                  ? "This name is already a page on the site, so the event keeps its long link. Change the name slightly to get a short one."
+                  : "Type the event name to get its short link."}
+              </p>
+            </Hint>
+          )}
+        </div>
+      )}
     </div>
   );
 }

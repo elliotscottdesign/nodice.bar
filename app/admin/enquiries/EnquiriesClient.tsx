@@ -52,6 +52,7 @@ async function createEventFromEnquiry(e: Enquiry): Promise<string> {
 import {
   loadEnquiries,
   loadEnquiryActivity,
+  loadEnquiryById,
   archiveEnquiry,
   unarchiveEnquiry,
   saveEnquiryForLater,
@@ -101,8 +102,11 @@ import {
   ENQUIRY_TYPE_LABEL,
 } from "@/lib/db/enquiries";
 import { setBarReservationStatus } from "@/lib/db/barReservations";
+import { lockBookingOrder } from "@/lib/db/bookingOrders";
+import BookingPreorder from "@/components/admin/BookingPreorder";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
+import { Hint } from "@/components/admin/InfoMode";
 
 function describe(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
@@ -377,6 +381,9 @@ export default function EnquiriesClient() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [bucket, setBucket] = useState<LeadBucket>("venue");
   const [typeFilter, setTypeFilter] = useState<EnquiryType | "all">("all");
+  // Name / email search box (the only board that lacked one). Client-side,
+  // case-insensitive substring — matches the golf/table/pool pages.
+  const [search, setSearch] = useState("");
   const [aiOpen, setAiOpen] = useState(false);
   const [sigOpen, setSigOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
@@ -414,6 +421,44 @@ export default function EnquiriesClient() {
     reload();
   }, [reload]);
 
+  // Deep link: /admin/enquiries?open=<id> opens that enquiry's detail drawer
+  // (used by the "View enquiry" link on the booking pages). Read it once on
+  // mount, then strip it from the URL so closing the drawer / refreshing
+  // doesn't force it back open.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("open");
+    if (!id) return;
+    setOpenId(id);
+    params.delete("open");
+    const qs = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (qs ? `?${qs}` : ""),
+    );
+  }, []);
+
+  // If the deep-linked enquiry isn't in the current board list (e.g. it was
+  // archived), fetch that one row directly so the drawer can still open it.
+  const [extraOpen, setExtraOpen] = useState<Enquiry | null>(null);
+  useEffect(() => {
+    if (!openId || enquiries.some((e) => e.id === openId)) {
+      setExtraOpen(null);
+      return;
+    }
+    let cancelled = false;
+    loadEnquiryById(openId)
+      .then((e) => {
+        if (!cancelled) setExtraOpen(e);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [openId, enquiries]);
+
   // Reload when switching between active / archived / saved views.
   useEffect(() => {
     reload();
@@ -436,11 +481,17 @@ export default function EnquiriesClient() {
       confirmed: [],
       lost: [],
     };
+    const term = search.trim().toLowerCase();
     for (const e of enquiries) {
       if ((e.lead_bucket || "venue") !== bucket) continue;
       if (typeFilter !== "all" && (e.enquiry_type || "other") !== typeFilter)
         continue;
       if (onlyOwed && !flagsFor(e, activity[e.id], nowMs).owed) continue;
+      if (
+        term &&
+        !`${e.contact_name} ${e.contact_email}`.toLowerCase().includes(term)
+      )
+        continue;
       m[e.status].push(e);
     }
     // Newest-first by default; "Must respond" surfaces the longest-waiting first.
@@ -458,7 +509,7 @@ export default function EnquiriesClient() {
       }
     }
     return m;
-  }, [enquiries, bucket, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf]);
+  }, [enquiries, bucket, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf, search]);
 
   // How many open enquiries we owe a reply on, in this bucket (the badge count).
   const owedCount = useMemo(() => {
@@ -630,21 +681,25 @@ export default function EnquiriesClient() {
     }
   }
 
-  const open = enquiries.find((e) => e.id === openId) || null;
+  const open =
+    enquiries.find((e) => e.id === openId) ||
+    (extraOpen && extraOpen.id === openId ? extraOpen : null);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl">Enquiries</h1>
-          <p className="mt-1 max-w-2xl text-xs text-cream/55">
-            Every lead in one place. <b className="text-cream/75">New</b> = just
-            in, not actioned · <b className="text-cream/75">Pencilled</b> =
-            replied / holding a date · <b className="text-cream/75">Confirmed</b>{" "}
-            = booked (becomes a real event) · <b className="text-cream/75">Lost</b>{" "}
-            = didn’t go ahead. The red <ClockIcon className="inline" /> clock
-            means it’s been waiting over 24h for a reply.
-          </p>
+          <Hint>
+            <p className="mt-1 max-w-2xl text-xs text-cream/55">
+              Every lead in one place. <b className="text-cream/75">New</b> = just
+              in, not actioned · <b className="text-cream/75">Pencilled</b> =
+              replied / holding a date · <b className="text-cream/75">Confirmed</b>{" "}
+              = booked (becomes a real event) · <b className="text-cream/75">Lost</b>{" "}
+              = didn’t go ahead. The red <ClockIcon className="inline" /> clock
+              means it’s been waiting over 24h for a reply.
+            </p>
+          </Hint>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -704,6 +759,17 @@ export default function EnquiriesClient() {
             <span className="ml-1 opacity-60">{count}</span>
           </button>
         ))}
+      </div>
+
+      {/* Search by name / email (client-side substring) */}
+      <div className="flex flex-wrap gap-3">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search name or email…"
+          className="min-w-[220px] flex-1 rounded-full border border-cream/15 bg-ink/40 px-4 py-1.5 text-xs text-cream placeholder:text-cream/40 focus:border-plonkPink focus:outline-none"
+        />
       </div>
 
       {/* Type filter — only the types present in this bucket */}
@@ -1257,12 +1323,14 @@ function AiKnowledgeEditor() {
       <p className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
         AI knowledge
       </p>
-      <p className="mt-1 max-w-2xl text-xs text-cream/55">
-        What the <span className="text-plonkTeal">✨ Draft with AI</span> button
-        knows when it writes a reply — venue facts, prices, golf FAQs, house
-        style. Keep it accurate; the AI never invents prices or dates it isn’t
-        given here (it leaves a [bracket] for you instead).
-      </p>
+      <Hint>
+        <p className="mt-1 max-w-2xl text-xs text-cream/55">
+          What the <span className="text-plonkTeal">✨ Draft with AI</span> button
+          knows when it writes a reply — venue facts, prices, golf FAQs, house
+          style. Keep it accurate; the AI never invents prices or dates it isn’t
+          given here (it leaves a [bracket] for you instead).
+        </p>
+      </Hint>
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -1774,11 +1842,13 @@ function SignatureEditor() {
       <p className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
         Email signature
       </p>
-      <p className="mt-1 max-w-2xl text-xs text-cream/55">
-        Replies sign off with <b className="text-cream/75">whoever is logged in</b> —
-        the name below for their login, the shared title, then the footer. Add a
-        row for each staff member (their login email → full name).
-      </p>
+      <Hint>
+        <p className="mt-1 max-w-2xl text-xs text-cream/55">
+          Replies sign off with <b className="text-cream/75">whoever is logged in</b> —
+          the name below for their login, the shared title, then the footer. Add a
+          row for each staff member (their login email → full name).
+        </p>
+      </Hint>
 
       {/* who signs — per login */}
       <div className="mt-3">
@@ -1928,10 +1998,12 @@ function QuickLinksEditor() {
       <p className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
         Quick links
       </p>
-      <p className="mt-1 max-w-2xl text-xs text-cream/55">
-        One-tap “+” buttons in the reply window — drop a ready-made hyperlink
-        (the label is what the customer sees). Drag the ⠿ handle to reorder.
-      </p>
+      <Hint>
+        <p className="mt-1 max-w-2xl text-xs text-cream/55">
+          One-tap “+” buttons in the reply window — drop a ready-made hyperlink
+          (the label is what the customer sees). Drag the ⠿ handle to reorder.
+        </p>
+      </Hint>
       <div className="mt-3 space-y-2">
         {links.map((l, i) => (
           <div
@@ -2302,9 +2374,11 @@ function EnquiryDrawer({
                 placeholder="One point per line…"
                 className={inputCls}
               />
-              <p className="mt-1 text-[9px] text-cream/35">
-                One point per line — they show as bullets.
-              </p>
+              <Hint>
+                <p className="mt-1 text-[9px] text-cream/35">
+                  One point per line — they show as bullets.
+                </p>
+              </Hint>
             </>
           ) : toBullets(notes).length ? (
             <ul className="space-y-1">
@@ -2523,12 +2597,14 @@ function PosterSection({
       </button>
       {open && (
         <div className="space-y-3 px-3 pb-3">
-          <p className="text-[10px] leading-relaxed text-cream/45">
-            The same poster maker the events use — for a party invitation. Fill
-            in the name, date and a picture; the invitation is kept on this CRM
-            entry, so it&apos;s still here when you come back, and you can
-            download it below to send to the customer or print.
-          </p>
+          <Hint>
+            <p className="text-[10px] leading-relaxed text-cream/45">
+              The same poster maker the events use — for a party invitation. Fill
+              in the name, date and a picture; the invitation is kept on this CRM
+              entry, so it&apos;s still here when you come back, and you can
+              download it below to send to the customer or print.
+            </p>
+          </Hint>
 
           {/* The three things that drive the poster — the rest (photo, colour,
               treatment, wording) is in the maker. */}
@@ -2544,10 +2620,12 @@ function PosterSection({
                 placeholder="e.g. NAI'S BIRTHDAY"
                 className="w-full rounded-md border border-cream/20 bg-ink px-3 py-2.5 text-base text-cream placeholder:text-cream/35"
               />
-              <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
-                The big headline. For a birthday this is usually the birthday
-                person&apos;s name — it needn&apos;t match the booking title.
-              </span>
+              <Hint>
+                <span className="mt-1 block text-[9px] leading-relaxed text-cream/35">
+                  The big headline. For a birthday this is usually the birthday
+                  person&apos;s name — it needn&apos;t match the booking title.
+                </span>
+              </Hint>
             </label>
             <label className="block">
               <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-cream/50">
@@ -2675,7 +2753,13 @@ function FulfilmentSection({
   );
   const [bAmount, setBAmount] = useState("");
   const [bBusy, setBBusy] = useState(false);
+  // Bumped to force the pre-order panel to reload its lock state after the
+  // confirmation email locks the order.
+  const [preorderRefresh, setPreorderRefresh] = useState(0);
   const brief = useMemo(() => buildBrief(enquiry), [enquiry]);
+
+  const hasBooking =
+    enquiry.linked_kind === "booking" && !!enquiry.linked_id;
 
   async function createBooking() {
     const party = Number(bParty);
@@ -2740,7 +2824,22 @@ function FulfilmentSection({
     setFMsg("");
     try {
       const r = await sendEnquiryEmail(enquiry.id);
-      setFMsg(`Emailed ${r.sent_to}.`);
+      // The founder's "confirmed - final" moment: sending the client their
+      // confirmation locks the pre-order so the agreed food/packages can't
+      // drift. Idempotent + best-effort — a no-op if there's no order/booking.
+      let lockedNote = "";
+      if (hasBooking && enquiry.linked_id) {
+        try {
+          const o = await lockBookingOrder(enquiry.linked_id);
+          if (o && o.status === "confirmed") {
+            lockedNote = " Pre-order locked as confirmed-final.";
+            setPreorderRefresh((n) => n + 1);
+          }
+        } catch {
+          /* non-fatal — the email still went */
+        }
+      }
+      setFMsg(`Emailed ${r.sent_to}.${lockedNote}`);
       await onReload();
     } catch (e) {
       setFErr(describe(e, "Couldn't send the email."));
@@ -2888,13 +2987,27 @@ function FulfilmentSection({
                 >
                   {bBusy ? "Creating…" : "Create booking"}
                 </button>
-                <p className="text-[10px] text-cream/40">
-                  Writes a real reservation (holds the slot) + a pay link if you
-                  add an amount. Then send the confirmation email below.
-                </p>
+                <Hint>
+                  <p className="text-[10px] text-cream/40">
+                    Writes a real reservation (holds the slot) + a pay link if you
+                    add an amount. Then send the confirmation email below.
+                  </p>
+                </Hint>
               </div>
             )}
           </div>
+
+          {/* Pre-order — food / packages / drinks / extras agreed with the
+              office. Flows to the till, the shift warning and the staff
+              profile; locks when the confirmation email is sent. Only once a
+              real booking exists to attach it to. */}
+          {hasBooking && enquiry.linked_id && (
+            <BookingPreorder
+              reservationId={enquiry.linked_id}
+              enquiryId={enquiry.id}
+              refreshKey={preorderRefresh}
+            />
+          )}
 
           {/* Payment — full amount, office-entered, one-click Stripe link */}
           <div>
@@ -3047,9 +3160,11 @@ function FulfilmentSection({
             >
               {copied ? "Copied ✓" : "Copy brief"}
             </button>
-            <span className="text-[10px] text-cream/40">
-              Paste to the staff chat, or print for the pass.
-            </span>
+            <Hint>
+              <span className="text-[10px] text-cream/40">
+                Paste to the staff chat, or print for the pass.
+              </span>
+            </Hint>
           </div>
         </div>
       )}

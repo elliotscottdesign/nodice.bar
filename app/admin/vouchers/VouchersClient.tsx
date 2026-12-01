@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { confirmDialog, alertDialog } from "@/lib/dialog";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import Notice from "@/components/Notice";
+import { Hint } from "@/components/admin/InfoMode";
 import { AdminCard } from "@/components/admin/AdminCard";
 import DatePickerInput from "@/components/admin/DatePickerInput";
 import { fmtMoney } from "@/lib/format";
@@ -297,9 +298,11 @@ function MakeVoucher({
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] text-cream/45">
-              {KINDS.find((k) => k.key === kind)?.hint}
-            </p>
+            <Hint>
+              <p className="mt-1.5 text-[11px] text-cream/45">
+                {KINDS.find((k) => k.key === kind)?.hint}
+              </p>
+            </Hint>
           </div>
 
           {/* Value (cash vouchers) OR prize description (auction) */}
@@ -316,9 +319,11 @@ function MakeVoucher({
                 placeholder="e.g. A round of mini golf and a round of drinks for 6 people"
                 className="mt-1.5 w-full rounded-lg border border-cream/15 bg-ink/40 px-3 py-2 text-sm text-cream focus:border-plonkPink focus:outline-none disabled:opacity-50"
               />
-              <p className="mt-1 text-[11px] text-cream/45">
-                No cash value — this voucher is redeemed for the experience, in one visit.
-              </p>
+              <Hint>
+                <p className="mt-1 text-[11px] text-cream/45">
+                  No cash value — this voucher is redeemed for the experience, in one visit.
+                </p>
+              </Hint>
             </label>
           ) : (
             <label className="block">
@@ -408,10 +413,12 @@ function MakeVoucher({
               onChange={setExpires}
               className="mt-1.5 w-full rounded-lg border border-cream/15 bg-ink/40 px-3 py-2 text-sm text-cream focus:border-plonkPink focus:outline-none"
             />
-            <p className="mt-1 text-[11px] text-cream/45">
-              Valid 1 year. Must be redeemed in full on the day it's first used —
-              no change is carried over.
-            </p>
+            <Hint>
+              <p className="mt-1 text-[11px] text-cream/45">
+                Valid 1 year. Must be redeemed in full on the day it's first used —
+                no change is carried over.
+              </p>
+            </Hint>
           </label>
 
           {localErr && <Notice variant="error">{localErr}</Notice>}

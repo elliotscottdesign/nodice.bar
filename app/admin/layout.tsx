@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import AdminGate from "@/components/admin/AdminGate";
 import AdminSidebar from "@/components/admin/AdminSidebar";
+import { InfoModeProvider, InfoToggle } from "@/components/admin/InfoMode";
 
 export const metadata: Metadata = {
   title: "No Dice Admin",
@@ -22,12 +23,16 @@ export default function AdminLayout({
 }) {
   return (
     <AdminGate>
-      <div className="flex min-h-screen bg-ink text-cream">
-        <AdminSidebar />
-        <main className="flex-1 overflow-x-hidden">
-          <div className="mx-auto max-w-6xl px-6 py-10">{children}</div>
-        </main>
-      </div>
+      <InfoModeProvider>
+        <div className="flex min-h-screen bg-ink text-cream">
+          <AdminSidebar />
+          <main className="flex-1 overflow-x-hidden">
+            <div className="mx-auto max-w-6xl px-6 py-10">{children}</div>
+          </main>
+          {/* One ⓘ, top-right of every admin page. Off = clean; on = blurb. */}
+          <InfoToggle />
+        </div>
+      </InfoModeProvider>
     </AdminGate>
   );
 }

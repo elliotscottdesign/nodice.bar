@@ -4,6 +4,7 @@ import { useState } from "react";
 import EventsAdminClient from "./EventsAdminClient";
 import DealsAdminClient from "@/app/admin/deals/DealsAdminClient";
 
+import { Hint } from "@/components/admin/InfoMode";
 // EventsAdminHub — one place for everything event-shaped.
 // Founder 19 Oct 2026: the old "Calendar posters" tab is gone — the Events tab
 // below now makes any event (ticketed OR a plain poster), so there's a single
@@ -50,11 +51,13 @@ export default function EventsAdminHub() {
         })}
       </div>
 
-      <p className="text-xs text-cream/55">
-        {tab === "ticketed"
-          ? "Every event — ticketed or just a poster on the calendar. Pool & ping pong tournaments, DJ nights, food nights, specials, one-off promos. Pick the category + artwork; add capacity + ticket types only if it sells tickets."
-          : "Drinks deals — a focused builder for each deal. Fill the parameters, make the poster, and it drives the website, the drinks-zine cover and the printed flyer."}
-      </p>
+      <Hint>
+        <p className="text-xs text-cream/55">
+          {tab === "ticketed"
+            ? "Every event — ticketed or just a poster on the calendar. Pool & ping pong tournaments, DJ nights, food nights, specials, one-off promos. Pick the category + artwork; add capacity + ticket types only if it sells tickets."
+            : "Drinks deals — a focused builder for each deal. Fill the parameters, make the poster, and it drives the website, the drinks-zine cover and the printed flyer."}
+        </p>
+      </Hint>
 
       {tab === "ticketed" ? <EventsAdminClient /> : <DealsAdminClient />}
     </div>
