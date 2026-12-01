@@ -701,17 +701,35 @@ export default function EventsAdminClient() {
         <h2 className="font-display text-xl uppercase tracking-wider text-cream">
           {creating ? "Create new event" : "All events"}
         </h2>
-        <button
-          type="button"
-          onClick={() => setCreating((v) => !v)}
-          className={`rounded-full px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition ${
-            creating
-              ? "border border-cream/20 text-cream/85 hover:bg-cream/5"
-              : "bg-plonkTeal text-ink hover:brightness-110"
-          }`}
-        >
-          {creating ? "Cancel" : "+ Create event"}
-        </button>
+        <div className="flex items-center gap-2">
+          {/* Monthly EVENTS LIST — the A4-portrait print sheet of the month's
+              one-off specials + named DJ parties. It lives on the team hub
+              (team.nodice.bar), which loads its own data, so this is just a
+              link out — must be the full absolute URL, a relative one would
+              404 on the customer site. (Relayed from the events-zine/dj lane,
+              Dec 2026.) */}
+          <button
+            type="button"
+            onClick={() =>
+              window.open("https://team.nodice.bar/events-list", "_blank")
+            }
+            title="Open the month's printable events list (team hub)"
+            className="rounded-full border border-cream/20 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-cream/85 transition hover:bg-cream/5"
+          >
+            📋 Events list
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreating((v) => !v)}
+            className={`rounded-full px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition ${
+              creating
+                ? "border border-cream/20 text-cream/85 hover:bg-cream/5"
+                : "bg-plonkTeal text-ink hover:brightness-110"
+            }`}
+          >
+            {creating ? "Cancel" : "+ Create event"}
+          </button>
+        </div>
       </div>
 
       {creating && (
