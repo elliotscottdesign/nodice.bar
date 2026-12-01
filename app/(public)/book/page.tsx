@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useContent, useImage } from "@/lib/content";
+import { loadUpcomingEventsByCategory } from "@/lib/db/eventsPlatform";
 
 // /book — the bookings landing. Four cards (Tables / Pool / Parties /
 // Golf) per founder brief. Now CMS-driven: every label, blurb, image
@@ -119,6 +121,24 @@ export default function BookPage() {
     href: useContent(`book.${c.id}.href`, c.href),
   }));
 
+  // The Special Events card is a live teaser: its image is the NEXT upcoming
+  // special event's poster, and it always links to the public events calendar
+  // (/events) rather than one fixed special. Falls back to the CMS image when
+  // there's no upcoming special, so the card is never broken.
+  const [specialPoster, setSpecialPoster] = useState("");
+  useEffect(() => {
+    let alive = true;
+    loadUpcomingEventsByCategory("special_event")
+      .then((evs) => {
+        const next = evs.find((e) => e.poster_url);
+        if (alive && next?.poster_url) setSpecialPoster(next.poster_url);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   return (
     <main>
       <section className="px-6 pt-16 pb-8 text-center">
@@ -136,20 +156,25 @@ export default function BookPage() {
       <section className="px-6 pb-24">
         <div className="mx-auto grid max-w-5xl gap-4 sm:grid-cols-2">
           {cards.map((c) => {
+            // Special Events card: live poster of the next special + link to
+            // the calendar. Every other card is unchanged.
+            const cardImage =
+              c.id === "special" ? specialPoster || c.image : c.image;
+            const cardHref = c.id === "special" ? "/events" : c.href;
             const inner = (
               <>
                 <div className="relative aspect-[3/2] w-full overflow-hidden bg-ink/40">
                   {/* Skip <Image> when src is empty — Next/Image with an
                       empty string renders the broken-icon glyph. Founder
                       can upload card art via admin → Book Now landing. */}
-                  {c.image ? (
+                  {cardImage ? (
                     <Image
-                      src={c.image}
+                      src={cardImage}
                       alt={c.name}
                       fill
                       sizes="(min-width: 640px) 50vw, 100vw"
                       className="object-cover transition duration-500 group-hover:scale-105"
-                      unoptimized={c.image.startsWith("http")}
+                      unoptimized={cardImage.startsWith("http")}
                     />
                   ) : null}
                 </div>
@@ -166,10 +191,10 @@ export default function BookPage() {
             );
             const className =
               "group block overflow-hidden rounded-2xl border border-cream/10 transition hover:border-cream/30";
-            return isExternal(c.href) ? (
+            return isExternal(cardHref) ? (
               <a
                 key={c.id}
-                href={c.href}
+                href={cardHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={className}
@@ -177,7 +202,7 @@ export default function BookPage() {
                 {inner}
               </a>
             ) : (
-              <Link key={c.id} href={c.href} className={className}>
+              <Link key={c.id} href={cardHref} className={className}>
                 {inner}
               </Link>
             );
