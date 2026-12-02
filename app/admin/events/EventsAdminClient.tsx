@@ -74,6 +74,7 @@ import {
   type RecurrenceType,
 } from "@/lib/db/eventsPlatform";
 import { loadDjNightsInRange, isDjEvent } from "@/lib/db/djNights";
+import { buyTicketsUrl, publishDjTicketsWriteBack } from "@/lib/db/djTickets";
 import type { DbCalendarEvent } from "@/lib/db/calendarEvents";
 
 import { Hint } from "@/components/admin/InfoMode";
@@ -275,6 +276,10 @@ const blankTicket = (): TicketDraft => ({
 
 export default function EventsAdminClient() {
   const [events, setEvents] = useState<DbEvent[]>([]);
+  // Raw DJ-feed cards (not the DbEvent-mapped copies in `events`), kept so the
+  // "Set up ticket sales" flow can read a night's own name / slot / existing
+  // shadow id when provisioning a ticketed DJ Special Event.
+  const [djCards, setDjCards] = useState<DbCalendarEvent[]>([]);
   const [ticketTypes, setTicketTypes] = useState<DbTicketType[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -460,6 +465,7 @@ export default function EventsAdminClient() {
         loadDjNightsInRange(iso(from), iso(to)),
       ]);
       setEvents([...e, ...dj.map(djNightToDbEvent)]);
+      setDjCards(dj);
       setTicketTypes(t);
     } catch (e) {
       setErr(describe(e, "Failed to load events"));
@@ -487,11 +493,14 @@ export default function EventsAdminClient() {
   // doesn't shuffle on every refresh.
   const visibleEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    // 1) Category filter first — usually narrows by the most.
+    // 0) Hide the ticket SHADOW rows of DJ Special Events — the founder manages
+    //    each from its DJ night's own row, so it never shows as a second event.
+    const notShadow = events.filter((e) => !e.dj_night_key);
+    // 1) Category filter — usually narrows by the most.
     const byCategory =
       categoryFilter.size === 0
-        ? events
-        : events.filter((e) => categoryFilter.has(tagForCategory(e.category)));
+        ? notShadow
+        : notShadow.filter((e) => categoryFilter.has(tagForCategory(e.category)));
     // 2) Then the live search.
     const searched = q
       ? byCategory.filter((e) => {
@@ -747,6 +756,92 @@ export default function EventsAdminClient() {
       setEditingEventId(created.id);
     } catch (e) {
       setErr(describe(e, "Couldn't duplicate the event"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ── DJ Special Events ──────────────────────────────────────────────────────
+  // Map a DJ night (read-only feed row) to its ticket SHADOW events row, if one
+  // has been set up. Prefer the key carried on the card (events.dj_night_key,
+  // once the migration has run); fall back to a date+time match so a shadow
+  // created before the migration is still recognised (no double set-up).
+  function findDjShadowId(dj: DbCalendarEvent): string | null {
+    if (dj.ticket_event_id) return dj.ticket_event_id;
+    const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : "");
+    const hit = events.find(
+      (e) =>
+        !isDjEvent(e) &&
+        e.category === "dj_night" &&
+        e.requires_ticket &&
+        e.event_date === dj.event_date &&
+        hhmm(e.start_time) === hhmm(dj.start_time),
+    );
+    return hit ? hit.id : null;
+  }
+
+  // Turn a DJ night into a ticketed "DJ Special Event" — create the SHADOW
+  // events row (keyed to the night), seeded from the night's own name / date /
+  // poster, with ONE starter ticket tier and sales held CLOSED. Then open the
+  // normal event editor so the founder sets the real price, picks a promoter and
+  // ticks "Registration open" — the same ticket + promoter flow every special
+  // event uses. If a shadow already exists, just open it. No second calendar
+  // listing is ever created: the DJ card keeps drawing on /events (now with a
+  // Buy-Tickets CTA) and the shadow is suppressed there and in this list.
+  async function handleSetUpDjTickets(dj: DbCalendarEvent) {
+    const existing = findDjShadowId(dj);
+    if (existing) {
+      setEditingEventId(existing);
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      const created = await createEvent({
+        name: (dj.dj_night_name && dj.dj_night_name.trim()) || dj.title,
+        description: dj.body,
+        external_link: null,
+        poster_url: dj.image_url || null,
+        category: "dj_night",
+        subcategory: "DJ Night",
+        event_date: dj.event_date,
+        start_time: dj.start_time,
+        end_time: null,
+        recurrence_type: "none",
+        recurrence_parent_id: null,
+        recurrence_nth: null,
+        recurrence_weekday: null,
+        show_on_pool_schedule: false,
+        // Needed so anon can read the /event?o=<id> checkout page (events RLS
+        // requires a visible flag) — the calendar still shows it ONCE because
+        // the DJ card suppresses this shadow by its key.
+        show_on_events_calendar: true,
+        show_description: false,
+        show_on_bar_page: false,
+        requires_ticket: true,
+        page_style: "page",
+        bookable: true,
+        max_attendees: null,
+        // Held closed until the founder sets a price + (optionally) a promoter
+        // and ticks "Registration open" — stops £0 tickets selling by accident.
+        registration_open: false,
+        blocks_table_bookings: false,
+        dj_night_key: dj.id,
+      });
+      await createTicketType(created.id, {
+        name: "Early-bird drinks deal",
+        description: null,
+        price_pence: 0,
+        capacity: null,
+        available_from: null,
+        available_until: null,
+        sort_order: 0,
+        active: true,
+      });
+      await reload();
+      setEditingEventId(created.id);
+    } catch (e) {
+      setErr(describe(e, "Couldn't set up ticket sales for this DJ night"));
     } finally {
       setBusy(false);
     }
@@ -1447,13 +1542,47 @@ export default function EventsAdminClient() {
                       )}
                       {e.show_on_bar_page && <Badge label="Bar" />}
                       {isDjEvent(e) ? (
-                        // Read-only: DJ nights come from the DJ booking system.
-                        <span
-                          title="Managed in the DJ booking system — not editable here"
-                          className="rounded-full border border-cream/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/50"
-                        >
-                          DJ system
-                        </span>
+                        // DJ nights come from the DJ booking system (read-only
+                        // identity), but a night can be turned into a ticketed
+                        // "DJ Special Event" here — sold + promoted via the same
+                        // flow as every other special event, shown ONCE on
+                        // /events with a Buy-Tickets button.
+                        (() => {
+                          const dj = djCards.find((c) => c.id === e.id);
+                          const shadowId = dj ? findDjShadowId(dj) : null;
+                          return (
+                            <>
+                              <span
+                                title="Managed in the DJ booking system — identity (date, DJ, artwork) isn't editable here"
+                                className="rounded-full border border-cream/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/50"
+                              >
+                                DJ system
+                              </span>
+                              {dj &&
+                                (shadowId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingEventId(shadowId)}
+                                    disabled={busy}
+                                    title="Edit the early-bird drinks deal — price, promoter, open/close sales"
+                                    className="rounded-full border border-plonkTeal/50 bg-plonkTeal/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkTeal hover:bg-plonkTeal/20"
+                                  >
+                                    🍹 Drinks deal ✓ · Edit
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetUpDjTickets(dj)}
+                                    disabled={busy}
+                                    title="Sell a pre-bought early-bird drinks deal for this DJ night, with a promoter. Entry is always free."
+                                    className="rounded-full border border-plonkPink/50 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink hover:bg-plonkPink/20"
+                                  >
+                                    🍹 Set up drinks deal
+                                  </button>
+                                ))}
+                            </>
+                          );
+                        })()
                       ) : (
                         <>
                           <button
@@ -1947,6 +2076,28 @@ function EditEventModal({
       if (nextPosterUrl !== posterUrl) setPosterUrl(nextPosterUrl);
       if (nextFlyerUrl !== flyerPosterUrl) setFlyerPosterUrl(nextFlyerUrl);
 
+      // DJ Special Event: push the Buy-Tickets state back onto the DJ night so
+      // the team-hub DJ tool's flyer / zine / listing show (or hide) the button
+      // in step with on-site sales. Non-blocking — the website ticket page works
+      // regardless; a write-back hiccup just means the DJ tool button lags.
+      if (event.dj_night_key) {
+        try {
+          const assigned = await adminGetPromoters(event.id);
+          const promoterRef =
+            assigned.promoters[0]?.name ||
+            assigned.promoters[0]?.email ||
+            null;
+          const res = await publishDjTicketsWriteBack(event.dj_night_key, {
+            ticketUrl: buyTicketsUrl(event.id),
+            promoterRef,
+            on: event.requires_ticket && registrationOpen,
+          });
+          if (!res.ok && res.error) console.warn("DJ write-back:", res.error);
+        } catch {
+          /* ignore — the website ticket page is unaffected */
+        }
+      }
+
       await onSaved();
     } catch (e) {
       setErr(
@@ -2011,6 +2162,30 @@ function EditEventModal({
             Cancel
           </button>
         </div>
+
+        {/* DJ Special Event — guidance for a ticket shadow row. The DJ night
+            owns the identity (date/DJ/artwork); here the founder only sets the
+            ticket price, (optionally) a promoter, and opens sales. */}
+        {event.dj_night_key && (
+          <div className="border-b border-plonkPink/25 bg-plonkPink/5 px-6 py-4 text-sm text-cream/85">
+            <p className="font-bold text-plonkPink">🍹 DJ night — early-bird drinks deal</p>
+            <p className="mt-1 leading-snug text-cream/75">
+              Entry to this night is always <strong>free</strong>. What&apos;s sold
+              here is a pre-bought <strong>drinks deal</strong>, redeemed at the
+              bar. The DJ night still shows once on the website — this just adds
+              the deal. Set the <strong>price</strong> below, assign a{" "}
+              <strong>promoter</strong> at the bottom if you&apos;re using one, then tick{" "}
+              <strong>Registration open</strong> and Save. The deal then appears
+              on <em>/events</em> and on the DJ tool&apos;s flyer.
+              {!registrationOpen && (
+                <span className="mt-1 block font-bold text-plonkYellow">
+                  The deal is currently OFF SALE — nothing sells until you tick
+                  &quot;Registration open&quot;.
+                </span>
+              )}
+            </p>
+          </div>
+        )}
 
         {/* ---- Event fields ---- */}
         <div className="space-y-4 border-b border-cream/10 px-6 py-5">

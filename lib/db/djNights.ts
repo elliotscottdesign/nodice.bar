@@ -43,6 +43,11 @@ type FeedNight = {
   night_name?: string | null;
   genres?: string[] | null;
   set_type?: string | null;
+  // DJ Special Events — the team hub flags selected nights to sell tickets.
+  // `ticket_url` / `promoter` are only non-null when `sells_tickets` is true.
+  sells_tickets?: boolean | null;
+  ticket_url?: string | null;
+  promoter?: string | null;
 };
 
 export const DJ_EVENT_PREFIX = "dj-";
@@ -152,6 +157,35 @@ async function loadCategoryOverrides(
   }
 }
 
+// Shadow ticket events for a set of DJ-night keys. A "shadow" is an
+// events-platform row (events.dj_night_key = the night's synthetic id) that
+// carries the ticket tiers + promoter + /event?o=<id> checkout page for a
+// ticketed DJ night. Returns a map key → shadow event id so the DJ card can
+// gain a Buy-Tickets CTA and the calendar can suppress the shadow (the DJ card
+// draws instead). Scoped to the keys, and NEVER throws — a missing
+// `dj_night_key` column (pre-migration) or any error yields {}, so the calendar
+// just shows no Buy-Tickets button. Mirrors loadDjShadowEventsByKeys in
+// lib/db/djTickets.ts (kept local here to avoid an import cycle).
+async function loadShadowTicketEventIds(
+  keys: string[],
+): Promise<Record<string, string>> {
+  if (!keys.length) return {};
+  try {
+    const { data, error } = await supabase()
+      .from("events")
+      .select("id, dj_night_key")
+      .in("dj_night_key", keys);
+    if (error || !Array.isArray(data)) return {};
+    const map: Record<string, string> = {};
+    for (const r of data as { id: string; dj_night_key: string | null }[]) {
+      if (r.dj_night_key && r.id) map[r.dj_night_key] = r.id;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 // Returns confirmed DJ nights within [fromIso, toIso] mapped to the
 // calendar-event shape. Never throws — a feed/network failure just
 // yields an empty list so the rest of the calendar still renders.
@@ -180,7 +214,11 @@ export async function loadDjNightsInRange(
   if (inRange.length === 0) return [];
 
   const keys = inRange.map((n) => djEventKey(n.date as string, n.slot));
-  const overrides = await loadCategoryOverrides(keys);
+  // Overrides (public category) + ticket shadows (Buy-Tickets) in parallel.
+  const [overrides, shadowIds] = await Promise.all([
+    loadCategoryOverrides(keys),
+    loadShadowTicketEventIds(keys),
+  ]);
 
   return inRange.map((n) => {
       const genres = Array.isArray(n.genres) ? n.genres.join(" · ") : "";
@@ -190,6 +228,15 @@ export async function loadDjNightsInRange(
       ].filter(Boolean) as string[];
       const fallback = n.kind === "opendecks" ? "Open Decks" : DJ_PUBLIC.singular;
       const key = djEventKey(n.date as string, n.slot);
+      // On-site ticketing: a provisioned shadow events row is authoritative —
+      // link Buy-Tickets at its /event?o=<id> checkout page. Falling back to the
+      // team-hub feed's own ticket_url keeps a night sellable even if the shadow
+      // read was blocked (e.g. pre-migration). sells_tickets is the founder's
+      // intent flag; a working Buy-Tickets button needs an actual destination.
+      const shadowId = shadowIds[key] || null;
+      const ticketUrl = shadowId
+        ? `/event?o=${shadowId}`
+        : (typeof n.ticket_url === "string" && n.ticket_url.trim()) || null;
       return {
         id: key,
         event_date: n.date as string,
@@ -207,6 +254,14 @@ export async function loadDjNightsInRange(
         link_url: instagramUrl(n.instagram),
         active: true,
         subcategory: overrides[key] || "DJ Night",
+        // DJ Special Events — carried so the calendar can show a ticketed DJ
+        // night ONCE (Buy-Tickets on the DJ card; shadow suppressed) and the
+        // admin can provision from the night's own name/slot.
+        dj_slot: n.slot ?? null,
+        dj_night_name: n.night_name ?? null,
+        sells_tickets: Boolean(shadowId) || n.sells_tickets === true,
+        ticket_url: ticketUrl,
+        ticket_event_id: shadowId,
         created_at: "",
         updated_at: "",
       } as DbCalendarEvent;

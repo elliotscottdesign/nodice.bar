@@ -112,6 +112,11 @@ export type DbEvent = {
   poster_recipe?: Record<string, unknown> | null;
   /** Show the title/time/description under the poster on the /events card. */
   show_description?: boolean | null;
+  /** DJ Special Events — when set, this row is the ticket SHADOW of a team-hub
+   *  DJ night, keyed by its synthetic id `dj-<date>-<slot>`. The DJ night (not
+   *  this row) draws on /events; this row only carries the ticket tiers, the
+   *  promoter and the /event?o=<id> checkout page. See lib/db/djTickets.ts. */
+  dj_night_key?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -299,25 +304,45 @@ export async function loadAllTicketTypes(): Promise<DbTicketType[]> {
 // isn't there yet. The poster still saves; it just can't be reopened for
 // editing until the migration lands, and starts working the moment it does.
 let recipeColumnPresent: boolean | null = null;
+// Same guard for events.dj_night_key (migration 20261202000001). Until that
+// runs, writing it would fail every save with "column does not exist", so we
+// drop it — a DJ ticket event is still created, it just isn't keyed to its DJ
+// night (the calendar falls back to date/time matching) and starts keying the
+// moment the migration lands.
+let djKeyColumnPresent: boolean | null = null;
+
+async function columnPresent(
+  cached: boolean | null,
+  column: string,
+  warn: string,
+): Promise<boolean> {
+  if (cached !== null) return cached;
+  const { error } = await supabase().from("events").select(column).limit(1);
+  const present = !error;
+  if (error) console.warn(warn);
+  return present;
+}
 
 async function stripUnsupported<T extends Record<string, unknown>>(
   patch: T,
 ): Promise<T> {
-  if (!("poster_recipe" in patch)) return patch;
-  if (recipeColumnPresent === null) {
-    const { error } = await supabase()
-      .from("events")
-      .select("poster_recipe")
-      .limit(1);
-    recipeColumnPresent = !error;
-    if (error)
-      console.warn(
-        "events.poster_recipe is missing — run supabase/migrations/20261026000001_poster-recipe.sql so the poster maker can reopen posters for editing.",
-      );
-  }
-  if (recipeColumnPresent) return patch;
   const out = { ...patch };
-  delete out.poster_recipe;
+  if ("poster_recipe" in out) {
+    recipeColumnPresent = await columnPresent(
+      recipeColumnPresent,
+      "poster_recipe",
+      "events.poster_recipe is missing — run supabase/migrations/20261026000001_poster-recipe.sql so the poster maker can reopen posters for editing.",
+    );
+    if (!recipeColumnPresent) delete out.poster_recipe;
+  }
+  if ("dj_night_key" in out) {
+    djKeyColumnPresent = await columnPresent(
+      djKeyColumnPresent,
+      "dj_night_key",
+      "events.dj_night_key is missing — run supabase/migrations/20261202000001_events-dj-night-key.sql so ticketed DJ nights key to their DJ night.",
+    );
+    if (!djKeyColumnPresent) delete out.dj_night_key;
+  }
   return out;
 }
 

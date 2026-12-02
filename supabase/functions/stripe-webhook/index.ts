@@ -224,6 +224,98 @@ async function handleTournamentPaymentIntent(
 }
 
 // =============================================================
+// DJ early-bird drinks-deal handler — event_entries + redemption code
+// =============================================================
+// A DJ night's pre-bought drinks deal (bought via dj-deal-checkout). ENTRY IS
+// ALWAYS FREE — this settles the DRINK coupon. On payment success flip the
+// event_entries row to paid (the paid-count trigger folds it into the event +
+// ticket_type counters the promoter portal reads), then email + text the buyer
+// their redemption code. The team-hub till reads the row to claim the one drink.
+async function handleDjDealPaymentIntent(
+  pi: Stripe.PaymentIntent,
+  eventType: string,
+): Promise<Response> {
+  const entryId = pi.metadata?.entry_id;
+  if (!entryId) {
+    return new Response("dj_deal metadata missing entry_id", { status: 200 });
+  }
+  if (eventType !== "payment_intent.succeeded") {
+    console.log(
+      `dj_deal webhook ${eventType}: entry ${entryId} — non-success terminal state, leaving pending`,
+    );
+    return new Response("ok (non-success)", { status: 200 });
+  }
+
+  // Look up by id (metadata) then fall back to payment intent id.
+  let entry: { id: string; status: string } | null = null;
+  {
+    const { data, error } = await db
+      .from("event_entries")
+      .select("id, status")
+      .eq("id", entryId)
+      .maybeSingle();
+    if (error) return new Response(`DB lookup error: ${error.message}`, { status: 500 });
+    entry = data;
+  }
+  if (!entry) {
+    const { data, error } = await db
+      .from("event_entries")
+      .select("id, status")
+      .eq("stripe_payment_intent_id", pi.id)
+      .maybeSingle();
+    if (error) return new Response(`DB lookup error: ${error.message}`, { status: 500 });
+    entry = data;
+  }
+  if (!entry) return new Response("entry not found (will retry)", { status: 200 });
+  if (entry.status === "paid" || entry.status === "refunded") {
+    return new Response("already settled", { status: 200 });
+  }
+
+  const { error: updateErr } = await db
+    .from("event_entries")
+    .update({
+      status: "paid",
+      paid_at: new Date().toISOString(),
+      amount_paid_pence: pi.amount_received ?? pi.amount ?? null,
+      stripe_payment_intent_id: pi.id,
+    })
+    .eq("id", entry.id);
+  if (updateErr) {
+    return new Response(`DB update error: ${updateErr.message}`, { status: 500 });
+  }
+
+  console.log(
+    `dj_deal webhook payment_intent.succeeded: entry ${entry.id} → paid (pi=${pi.id})`,
+  );
+
+  // Fire the code by email + SMS only on the fresh paid transition (Stripe
+  // retries land on the "already settled" guard above, so no double-send).
+  fireDjDealConfirmation(entry.id).catch((e) =>
+    console.error(`DJ drinks-deal confirmation failed for entry ${entry!.id}:`, e),
+  );
+
+  return new Response("ok", { status: 200 });
+}
+
+async function fireDjDealConfirmation(entryId: string): Promise<void> {
+  const res = await fetch(
+    `${SUPABASE_URL}/functions/v1/send-dj-deal-confirmation`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({ entry_id: entryId }),
+    },
+  );
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${txt}`);
+  }
+}
+
+// =============================================================
 // Pool reservation Payment Element handler
 // =============================================================
 // Mirrors handleTournamentPaymentIntent but updates a row in
@@ -629,6 +721,12 @@ Deno.serve(async (req) => {
   // accidentally fall through into the bookings table lookup below.
   if (pi.metadata?.kind === "tournament_entry") {
     return await handleTournamentPaymentIntent(pi, event.type);
+  }
+
+  // DJ early-bird drinks deal — Payment Element, row lives in event_entries
+  // with a redemption code. Entry is always free; this settles the drink coupon.
+  if (pi.metadata?.kind === "dj_deal") {
+    return await handleDjDealPaymentIntent(pi, event.type);
   }
 
   // Pool table reservations — same Payment Element pattern as

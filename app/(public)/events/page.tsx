@@ -144,7 +144,28 @@ function chipForEvent(ev: DbCalendarEvent): string | null {
 // static export — unlike a dynamic [id] path, which the old rule rightly
 // warned against. An external organiser link (link_url), when set, still wins.
 function eventDestination(ev: DbCalendarEvent): string {
+  // A DJ night with an early-bird drinks deal sends you straight to its on-site
+  // purchase page — the deal link wins over the DJ's Instagram (link_url).
+  // ENTRY IS ALWAYS FREE; what's sold is a pre-bought drinks coupon.
+  if (ev.ticket_url) return ev.ticket_url;
   return ev.link_url || `/event?o=${ev.id}`;
+}
+
+// A DJ night with a drinks deal renders ONCE: the synthetic DJ card draws (with
+// the deal CTA) and its SHADOW events-platform row is suppressed. The shadow
+// id rides on the DJ card as `ticket_event_id`, so dropping the matching
+// calendar row needs no extra query. (A DJ night the founder flagged but never
+// finished setting up has no shadow → nothing to suppress.)
+function mergeDjAndCalendar(
+  cal: DbCalendarEvent[],
+  dj: DbCalendarEvent[],
+  od: DbCalendarEvent[],
+): DbCalendarEvent[] {
+  const shadowIds = new Set(
+    dj.map((c) => c.ticket_event_id).filter((x): x is string => !!x),
+  );
+  const deduped = shadowIds.size ? cal.filter((e) => !shadowIds.has(e.id)) : cal;
+  return [...deduped, ...dj, ...od];
 }
 
 // When a single day has MULTIPLE events, pick which one leads the calendar
@@ -323,7 +344,7 @@ export default function EventsPage() {
     const cal = calRes.status === "fulfilled" ? calRes.value : [];
     const dj = djRes.status === "fulfilled" ? djRes.value : [];
     const od = odRes.status === "fulfilled" ? odRes.value : [];
-    setEvents([...cal, ...dj, ...od]);
+    setEvents(mergeDjAndCalendar(cal, dj, od));
     setLoading(false);
   }, [active.year, active.month]);
 
@@ -342,7 +363,7 @@ export default function EventsPage() {
       const cal = res[0].status === "fulfilled" ? res[0].value : [];
       const dj = res[1].status === "fulfilled" ? res[1].value : [];
       const od = res[2].status === "fulfilled" ? res[2].value : [];
-      setEvents([...cal, ...dj, ...od]);
+      setEvents(mergeDjAndCalendar(cal, dj, od));
       setLoading(false);
     });
     return () => {
@@ -970,6 +991,18 @@ function DayEventCard({
           </span>
         )}
       </div>
+      {/* Early-bird drinks-deal flag — a DJ night selling a pre-bought drinks
+          coupon shows a clear pill so customers know this poster has a deal to
+          buy. ENTRY IS ALWAYS FREE; this is a drinks coupon, not admission. The
+          whole card routes to the on-site purchase page (eventDestination →
+          ticket_url). Under the poster, never on it (founder rule 19 Oct 2026). */}
+      {ev.ticket_url && (
+        <div className="px-1.5 pt-1.5 sm:px-2">
+          <span className="inline-flex items-center gap-1 rounded-full bg-plonkPink px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white transition group-hover/card:bg-plonkPink/90 sm:text-[10px]">
+            🍹 Early-bird deal
+          </span>
+        </div>
+      )}
       {/* Title + time + body — a per-event toggle (showDesc). When off, the
           poster stands alone and the whole card is still the link. */}
       {showDesc && (
@@ -1017,7 +1050,7 @@ function DayEventCard({
           the very problem the affordance note above exists to fix. So give
           them their own slim ↗ row UNDER the poster. Deliberately not ON the
           artwork: founder rule 19 Oct 2026 is that nothing covers the poster. */}
-      {!showDesc && resolvedHref && (
+      {!showDesc && resolvedHref && !ev.ticket_url && (
         <div className="flex justify-end px-1.5 py-1 sm:px-2">
           <span
             aria-hidden="true"
