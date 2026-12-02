@@ -25,9 +25,13 @@ SQL editor: https://supabase.com/dashboard/project/rntcujcpsozvuxvmlejv/sql/new
   the anon key, like the other checkouts).
 - **`send-dj-deal-confirmation`** (NEW) — emails (Resend) + texts (Twilio) the
   buyer their code on payment. Keep JWT verification ON (the webhook calls it
-  with the service-role key). Needs the secrets `RESEND_API_KEY`,
-  `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_SMS_FROM` (same ones the
-  existing food-order / kiosk functions use).
+  with the service-role key). Email is the primary channel and needs
+  `RESEND_API_KEY`. SMS is best-effort (never blocks) and uses
+  `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN`; `TWILIO_SMS_FROM` is optional and
+  falls back to the `"NoDice"` alphanumeric sender, exactly like the existing
+  food-order / kiosk texts. For a sender customers can reply to, set
+  `TWILIO_SMS_FROM` to a real Twilio number (not currently set project-wide —
+  only `TWILIO_WA_FROM`/WhatsApp exists today).
 - **`stripe-webhook`** (CHANGED) — added a `dj_deal` branch that flips the
   `event_entries` row to paid and fires the confirmation. **Redeploy with JWT
   verification OFF** (`--no-verify-jwt`), same as today — see DEPLOY.md.
