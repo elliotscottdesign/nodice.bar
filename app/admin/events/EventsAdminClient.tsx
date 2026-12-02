@@ -829,7 +829,7 @@ export default function EventsAdminClient() {
         dj_night_key: dj.id,
       });
       await createTicketType(created.id, {
-        name: "Early-bird drinks deal",
+        name: "Early Bird Deal",
         description: null,
         price_pence: 0,
         capacity: null,
@@ -1564,20 +1564,20 @@ export default function EventsAdminClient() {
                                     type="button"
                                     onClick={() => setEditingEventId(shadowId)}
                                     disabled={busy}
-                                    title="Edit the early-bird drinks deal — price, promoter, open/close sales"
+                                    title="Edit the Early Bird Deal — price, promoter, open/close sales"
                                     className="rounded-full border border-plonkTeal/50 bg-plonkTeal/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkTeal hover:bg-plonkTeal/20"
                                   >
-                                    🍹 Drinks deal ✓ · Edit
+                                    🍹 Early Bird Deal ✓ · Edit
                                   </button>
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() => handleSetUpDjTickets(dj)}
                                     disabled={busy}
-                                    title="Sell a pre-bought early-bird drinks deal for this DJ night, with a promoter. Entry is always free."
+                                    title="Sell a pre-bought Early Bird Deal for this DJ night, with a promoter. Entry is always free."
                                     className="rounded-full border border-plonkPink/50 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink hover:bg-plonkPink/20"
                                   >
-                                    🍹 Set up drinks deal
+                                    🍹 Set up Early Bird Deal
                                   </button>
                                 ))}
                             </>
@@ -2168,10 +2168,10 @@ function EditEventModal({
             ticket price, (optionally) a promoter, and opens sales. */}
         {event.dj_night_key && (
           <div className="border-b border-plonkPink/25 bg-plonkPink/5 px-6 py-4 text-sm text-cream/85">
-            <p className="font-bold text-plonkPink">🍹 DJ night — early-bird drinks deal</p>
+            <p className="font-bold text-plonkPink">🍹 DJ night — Early Bird Deal</p>
             <p className="mt-1 leading-snug text-cream/75">
               Entry to this night is always <strong>free</strong>. What&apos;s sold
-              here is a pre-bought <strong>drinks deal</strong>, redeemed at the
+              here is a pre-bought <strong>Early Bird Deal</strong>, redeemed at the
               bar. The DJ night still shows once on the website — this just adds
               the deal. Set the <strong>price</strong> below, assign a{" "}
               <strong>promoter</strong> at the bottom if you&apos;re using one, then tick{" "}

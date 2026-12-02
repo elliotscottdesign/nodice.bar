@@ -999,7 +999,7 @@ function DayEventCard({
       {ev.ticket_url && (
         <div className="px-1.5 pt-1.5 sm:px-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-plonkPink px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white transition group-hover/card:bg-plonkPink/90 sm:text-[10px]">
-            🍹 Early-bird deal
+            🍹 Early Bird Deal
           </span>
         </div>
       )}

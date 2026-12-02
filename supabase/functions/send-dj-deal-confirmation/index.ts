@@ -96,10 +96,10 @@ function emailHtml(opts: {
   return `<!doctype html><html><body style="margin:0;background:#0c0c0c;font-family:Inter,system-ui,-apple-system,sans-serif;color:#F5EFE3;">
 <div style="max-width:560px;margin:0 auto;padding:32px 24px;">
   <img src="${WORDMARK}" alt="No Dice" width="140" style="display:block;margin:0 auto 24px;" />
-  <div style="text-align:center;font-size:11px;font-weight:700;letter-spacing:0.28em;text-transform:uppercase;color:#DA1B33;">Early-bird drinks deal</div>
+  <div style="text-align:center;font-size:11px;font-weight:700;letter-spacing:0.28em;text-transform:uppercase;color:#DA1B33;">Early Bird Deal</div>
   <h1 style="text-align:center;font-size:28px;line-height:1.1;margin:10px 0 4px;color:#F5EFE3;">${opts.nightName}</h1>
   <div style="text-align:center;font-size:15px;color:rgba(245,239,227,0.75);margin-bottom:20px;">${opts.dateLabel}</div>
-  <p style="font-size:15px;line-height:1.6;color:rgba(245,239,227,0.85);">Hi ${opts.name}, you're sorted. You've bought the early-bird deal — <strong>${opts.dealLabel}</strong> for ${opts.price}. Show this code at the bar on the night to claim your drink.</p>
+  <p style="font-size:15px;line-height:1.6;color:rgba(245,239,227,0.85);">Hi ${opts.name}, you're sorted. You've bought the Early Bird Deal — <strong>${opts.dealLabel}</strong> for ${opts.price}. Show this code at the bar on the night to claim your drink.</p>
   <div style="margin:24px 0;padding:20px;border:1px solid rgba(245,239,227,0.15);border-radius:14px;text-align:center;background:rgba(255,255,255,0.03);">
     <div style="font-size:10px;font-weight:700;letter-spacing:0.3em;text-transform:uppercase;color:rgba(245,239,227,0.55);">Your code</div>
     <div style="font-size:34px;font-weight:700;letter-spacing:0.12em;margin-top:8px;color:#46B4A5;">${opts.code}</div>
@@ -150,7 +150,7 @@ Deno.serve(async (req) => {
 
   const nightName = (ev?.name as string) || "No Dice";
   const dateLabel = ev?.event_date ? formatDate(ev.event_date as string) : "";
-  const dealLabel = (tt?.name as string) || "Early-bird drinks deal";
+  const dealLabel = (tt?.name as string) || "Early Bird Deal";
   const price =
     entry.amount_paid_pence != null ? formatPounds(Number(entry.amount_paid_pence)) : "";
   const name = (entry.attendee_name as string)?.split(" ")[0] || "there";
@@ -158,7 +158,7 @@ Deno.serve(async (req) => {
 
   // ── SMS (best-effort) ──
   const smsBody =
-    `No Dice — your early-bird drinks deal for ${nightName}${dateLabel ? ` (${dateLabel})` : ""}. ` +
+    `No Dice — your Early Bird Deal for ${nightName}${dateLabel ? ` (${dateLabel})` : ""}. ` +
     `Show code ${code} at the bar for your drink. Entry is free. nodice.bar/events`;
   const smsOk = await sendSMS(entry.attendee_phone as string, smsBody);
 
@@ -179,7 +179,7 @@ Deno.serve(async (req) => {
           from: FROM,
           to: [entry.attendee_email],
           reply_to: REPLY_TO,
-          subject: `Your No Dice drinks deal — ${nightName} (${code})`,
+          subject: `Your No Dice Early Bird Deal — ${nightName} (${code})`,
           html: emailHtml({ name, nightName, dateLabel, dealLabel, code, price }),
         }),
       });

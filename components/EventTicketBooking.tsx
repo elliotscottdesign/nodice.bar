@@ -129,7 +129,7 @@ export default function EventTicketBooking({
   const isFree = pricePence === 0;
   const feeLabel = formatPounds(pricePence);
   const checkoutUrl = drinksDeal ? DJ_DEAL_FN_URL : CHECKOUT_FN_URL;
-  const dealName = (dealLabel && dealLabel.trim()) || "early-bird drinks deal";
+  const dealName = (dealLabel && dealLabel.trim()) || "Early Bird Deal";
 
   const elementsOptions = useMemo<StripeElementsOptions | null>(
     () =>
@@ -256,14 +256,14 @@ export default function EventTicketBooking({
         {isFree
           ? "Free entry · sign up"
           : drinksDeal
-            ? `Early-bird drinks deal · ${feeLabel}`
+            ? `Early Bird Deal · ${feeLabel}`
             : `Get tickets · ${feeLabel}`}
       </div>
       {drinksDeal && (
         <p className="mt-2 text-sm leading-snug text-cream/70">
           Entry is <strong className="text-cream">free</strong> — no door charge.
-          This buys {dealName === "early-bird drinks deal" ? "a" : "your"}{" "}
-          {dealName}, redeemed at the bar with a code we email + text you.
+          This buys the {dealName}, redeemed at the bar with a code we email +
+          text you.
         </p>
       )}
 
@@ -338,7 +338,7 @@ export default function EventTicketBooking({
               : isFree
                 ? "Sign up"
                 : drinksDeal
-                  ? `Get the drinks deal · ${feeLabel}`
+                  ? `Get the Early Bird Deal · ${feeLabel}`
                   : `Continue to payment · ${feeLabel}`}
           </button>
         </form>

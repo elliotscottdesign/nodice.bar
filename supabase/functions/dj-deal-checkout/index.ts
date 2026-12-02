@@ -159,11 +159,11 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: `DB error: ${evErr.message}` }, { status: 500 });
   }
   if (!ev || !ev.dj_night_key) {
-    return jsonResponse({ error: "This isn't a DJ drinks-deal event." }, { status: 404 });
+    return jsonResponse({ error: "This isn't a DJ Early Bird Deal event." }, { status: 404 });
   }
   if (!ev.requires_ticket || !ev.registration_open || ev.bookable === false) {
     return jsonResponse(
-      { error: "This drinks deal isn't on sale right now." },
+      { error: "This Early Bird Deal isn't on sale right now." },
       { status: 409 },
     );
   }
@@ -181,12 +181,12 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: `DB error on deal lookup: ${ttErr.message}` }, { status: 500 });
   }
   if (!tt) {
-    return jsonResponse({ error: "This drinks deal has no price set yet." }, { status: 409 });
+    return jsonResponse({ error: "This Early Bird Deal has no price set yet." }, { status: 409 });
   }
   const pricePence = tt.price_pence ?? 0;
   if (pricePence <= 0) {
     return jsonResponse(
-      { error: "This drinks deal has no price set yet." },
+      { error: "This Early Bird Deal has no price set yet." },
       { status: 409 },
     );
   }
@@ -206,7 +206,7 @@ Deno.serve(async (req) => {
     }
     if ((count ?? 0) >= ev.max_attendees) {
       return jsonResponse(
-        { error: "Sorry — this drinks deal has sold out for the night." },
+        { error: "Sorry — this Early Bird Deal has sold out for the night." },
         { status: 409 },
       );
     }
@@ -219,7 +219,7 @@ Deno.serve(async (req) => {
       amount: pricePence,
       currency: "gbp",
       receipt_email: input.email,
-      description: `${ev.name} — early-bird drinks deal (${tt.name})`,
+      description: `${ev.name} — Early Bird Deal (${tt.name})`,
       automatic_payment_methods: { enabled: true },
       metadata: {
         kind: "dj_deal",

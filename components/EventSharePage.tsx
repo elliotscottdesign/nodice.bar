@@ -145,7 +145,7 @@ export default function EventSharePage({
 
   const ev = state.ev;
   const eyebrow = ev.isDrinksDeal
-    ? "Early-bird drinks deal"
+    ? "Early Bird Deal"
     : (ev.subcategory && ev.subcategory.trim()) ||
       (ev.category ? CATEGORY_EYEBROW[ev.category] : "") ||
       "Special event";
@@ -173,7 +173,7 @@ export default function EventSharePage({
       ? ev.pricePence === 0
         ? "Free entry"
         : ev.isDrinksDeal
-          ? `${formatPounds(ev.pricePence)} · ${ev.dealLabel || "drinks deal"}`
+          ? `${formatPounds(ev.pricePence)} · ${ev.dealLabel || "Early Bird Deal"}`
           : `${formatPounds(ev.pricePence)} a ticket`
       : null;
 
