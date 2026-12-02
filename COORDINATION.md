@@ -31,7 +31,8 @@ Supabase project (rntcujcpsozvuxvmlejv). Clear your claim when done.
   does not touch the 12 Nov card-link routing), `app/admin/events/
   EventsAdminClient.tsx` (DJ-row "Set up ticket sales" + hide shadow row +
   setTickets write-back). Reuses the existing special-event ticketing + the
-  promoter portal unchanged. Clear when shipped.
+  promoter portal unchanged. SHIPPED to main 2 Dec 2026 (91ade34); both
+  migrations applied + all 3 edge functions deployed. Claim cleared.
 
 - **FROZEN — DJ drinks-deal redemption on `event_entries`** (`dj-tickets`,
   2 Dec 2026). A DJ early-bird drinks-deal purchase is an ordinary
