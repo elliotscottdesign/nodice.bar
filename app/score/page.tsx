@@ -48,15 +48,12 @@ const C = {
 const DISPLAY = "'Bebas Neue', Impact, sans-serif";
 const BODY = "Inter, system-ui, sans-serif";
 
-type Mode = "301" | "501" | "killer";
+type Mode = "201" | "301" | "501";
 
 type Player = {
   id: string;
   name: string;
   score: number;
-  lives: number;
-  number: string | null;
-  killer: boolean;
 };
 
 type Turn = {
@@ -82,6 +79,32 @@ type State = {
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
+// The board this device plays on, remembered so a refresh returns to the same
+// numbers. One board per device is the whole protection: a code nobody can
+// guess is a game nobody across the room can wipe.
+const BOARD_KEY = "nd_darts_board_v1";
+const newBoardCode = () => {
+  // No vowels, so no code ever reads as a word, and no 0/1/o/l to misread.
+  const abc = "bcdfghjkmnpqrstvwxyz23456789";
+  const pick = (n: number) => {
+    const out = new Array(n);
+    const rnd =
+      typeof crypto !== "undefined" && crypto.getRandomValues
+        ? Array.from(crypto.getRandomValues(new Uint32Array(n)))
+        : Array.from({ length: n }, () => Math.floor(Math.random() * 2 ** 32));
+    for (let i = 0; i < n; i++) out[i] = abc[rnd[i] % abc.length];
+    return out.join("");
+  };
+  return pick(7);
+};
+
+// Killer was dropped on 3 Dec 2026. A board somebody left on it comes back as
+// a fresh 301 rather than falling into maths that expects a target.
+const adopt = (s: State): State =>
+  (s as unknown as { mode: string }).mode === "killer"
+    ? { ...s, mode: "301", started: false, winner: null, turns: [], players: (s.players || []).map((p) => ({ ...p, score: 301 })) }
+    : s;
+
 // "TAP IN BOBBY'S SCORE" — a name already ending in s just takes the
 // apostrophe, so Chris reads CHRIS' and never CHRIS'S.
 const possessive = (name: string) => {
@@ -89,7 +112,7 @@ const possessive = (name: string) => {
   if (!n) return "their";
   return /s$/i.test(n) ? `${n}'` : `${n}'s`;
 };
-const startScore = (mode: Mode) => (mode === "301" ? 301 : mode === "501" ? 501 : 0);
+const startScore = (mode: Mode) => (mode === "201" ? 201 : mode === "501" ? 501 : 301);
 
 const freshState = (mode: Mode = "301"): State => ({
   v: 1,
@@ -133,14 +156,47 @@ export default function ScorePage() {
   const keyRef = useRef<((e: KeyboardEvent) => void) | null>(null);
   keyRef.current = null;
 
-  // Which board this is, read from the address AFTER mount (a static export
-  // pre-renders this page, so reading the URL during render would hydrate
-  // wrong). Nothing is fetched until it is known — otherwise a ?g= board
-  // would open showing the house game's scores for a second.
+  // Which board this is, worked out AFTER mount (a static export pre-renders
+  // this page, so reading the URL during render would hydrate wrong). Nothing
+  // is fetched until it is known — otherwise a board would open showing
+  // somebody else's scores for a second.
+  //
+  // EVERY DEVICE GETS ITS OWN BOARD (founder, 3 Dec 2026). The QR on the wall
+  // is one address, so a shared board would let anyone across the room open
+  // it and wipe a game in play. So a phone arriving with no code in the
+  // address mints its own, keeps it, and the address becomes that board —
+  // which also means a refresh, or a locked screen, comes back to the same
+  // numbers rather than losing the leg. A mate who wants to score too joins
+  // by taking the link off the phone that started it.
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const g = new URLSearchParams(window.location.search).get("g");
-    if (g) setCode(g.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24) || "house");
+    const clean = (raw: string) => raw.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
+    if (g && clean(g)) {
+      setCode(clean(g));
+      setReady(true);
+      return;
+    }
+    let mine = "";
+    try {
+      mine = clean(window.localStorage.getItem(BOARD_KEY) || "");
+    } catch {
+      /* private browsing — a one-off board for this visit is fine */
+    }
+    if (!/^[a-z0-9]{7}$/.test(mine)) {
+      mine = newBoardCode();
+      try {
+        window.localStorage.setItem(BOARD_KEY, mine);
+      } catch {
+        /* fine */
+      }
+    }
+    setCode(mine);
+    try {
+      window.history.replaceState(null, "", `/score/?g=${mine}`);
+    } catch {
+      /* fine */
+    }
     setReady(true);
   }, []);
 
@@ -195,7 +251,7 @@ export default function ScorePage() {
       // last — otherwise a slow poll would undo the score just entered here.
       if (j.state && (j.state.at || 0) > localAt.current) {
         localAt.current = j.state.at || 0;
-        setSt(j.state as State);
+        setSt(adopt(j.state as State));
       } else if (!j.state) {
         setSt((cur) => cur ?? freshState());
       }
@@ -276,7 +332,7 @@ export default function ScorePage() {
       touch({
         ...st,
         mode,
-        players: st.players.map((p) => ({ ...p, score: startScore(mode), lives: 3 })),
+        players: st.players.map((p) => ({ ...p, score: startScore(mode) })),
       });
     const addPlayer = () => {
       if (st.players.length >= MAX_PLAYERS) return;
@@ -284,7 +340,7 @@ export default function ScorePage() {
         ...st,
         players: [
           ...st.players,
-          { id: uid(), name: "", score: startScore(st.mode), lives: 3, number: null, killer: false },
+          { id: uid(), name: "", score: startScore(st.mode) },
         ],
       });
     };
@@ -292,7 +348,7 @@ export default function ScorePage() {
 
     return (
       <Shell>
-        <Head code={code} />
+        <Head />
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto", paddingBottom: 8 }}>
           <div
             style={{
@@ -309,7 +365,7 @@ export default function ScorePage() {
           </div>
 
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-            {(["301", "501", "killer"] as Mode[]).map((m) => (
+            {(["201", "301", "501"] as Mode[]).map((m) => (
               <button
                 key={m}
                 onClick={() => setMode(m)}
@@ -332,27 +388,28 @@ export default function ScorePage() {
             ))}
           </div>
 
-          {st.mode !== "killer" && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                marginBottom: 12,
-                fontSize: 14.5,
-                color: C.text,
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={!!st.doubleOut}
-                onChange={(e) => touch({ ...st, doubleOut: e.target.checked })}
-                style={{ width: 20, height: 20 }}
-              />
-              Finish on a double{" "}
-              <span style={{ color: C.dim, fontSize: 13 }}>(leaving 1 is a bust)</span>
-            </label>
-          )}
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              marginBottom: 12,
+              fontFamily: DISPLAY,
+              fontSize: 17,
+              letterSpacing: ".03em",
+              textTransform: "uppercase",
+              color: C.text,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={!!st.doubleOut}
+              onChange={(e) => touch({ ...st, doubleOut: e.target.checked })}
+              style={{ width: 20, height: 20 }}
+            />
+            Finish on a double{" "}
+            <span style={{ color: C.dim, fontSize: 15 }}>(leaving 1 is a bust)</span>
+          </label>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
             {st.players.map((p, i) => (
@@ -384,35 +441,6 @@ export default function ScorePage() {
                     fontFamily: BODY,
                   }}
                 />
-                {st.mode === "killer" && (
-                  <input
-                    value={p.number ?? ""}
-                    onChange={(e) =>
-                      touch({
-                        ...st,
-                        players: st.players.map((q) =>
-                          q.id === p.id
-                            ? { ...q, number: e.target.value.replace(/[^0-9]/g, "").slice(0, 2) }
-                            : q,
-                        ),
-                      })
-                    }
-                    placeholder="No."
-                    inputMode="numeric"
-                    style={{
-                      width: 64,
-                      padding: "13px 8px",
-                      fontSize: 16,
-                      borderRadius: 10,
-                      background: "#000",
-                      border: `1px solid ${C.line}`,
-                      color: "#fff",
-                      outline: "none",
-                      textAlign: "center",
-                      fontFamily: BODY,
-                    }}
-                  />
-                )}
                 <button
                   onClick={() => touch({ ...st, players: st.players.filter((q) => q.id !== p.id) })}
                   aria-label={`Remove player ${i + 1}`}
@@ -465,8 +493,6 @@ export default function ScorePage() {
                   ...p,
                   name: p.name.trim(),
                   score: startScore(st.mode),
-                  lives: 3,
-                  killer: false,
                 })),
               })
             }
@@ -495,130 +521,7 @@ export default function ScorePage() {
     );
   }
 
-  // ══ KILLER ══════════════════════════════════════════════════════════════
-  if (st.mode === "killer") {
-    const change = (id: string, d: number) =>
-      commit({
-        ...st,
-        players: st.players.map((p) =>
-          p.id === id ? { ...p, lives: Math.max(0, Math.min(9, (p.lives ?? 3) + d)) } : p,
-        ),
-      });
-    const alive = st.players.filter((p) => (p.lives ?? 0) > 0);
-    return (
-      <Shell>
-        <Head
-          code={code}
-          title="Killer"
-          sub={alive.length === 1 ? `${alive[0].name} wins` : `${alive.length} still in`}
-          armed={armed}
-          onClear={clearAll}
-        />
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            display: "grid",
-            gridTemplateColumns: st.players.length > 2 ? "1fr 1fr" : "1fr",
-            gap: 8,
-            alignContent: "start",
-            overflowY: "auto",
-          }}
-        >
-          {st.players.map((p) => {
-            const out = (p.lives ?? 0) <= 0;
-            return (
-              <div
-                key={p.id}
-                style={{
-                  background: C.card,
-                  border: `1px solid ${p.killer && !out ? C.green : C.line}`,
-                  borderRadius: 14,
-                  padding: 11,
-                  opacity: out ? 0.45 : 1,
-                }}
-              >
-                <div
-                  style={{
-                    fontFamily: DISPLAY,
-                    fontSize: "clamp(19px, 5.5vw, 28px)",
-                    color: "#fff",
-                    textTransform: "uppercase",
-                    lineHeight: 1.1,
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {p.name}
-                  {p.number ? <span style={{ color: C.purpleSoft }}> · {p.number}</span> : null}
-                </div>
-                <div style={{ fontSize: 20, letterSpacing: ".1em", margin: "4px 0 8px" }}>
-                  {out ? "☠" : "❤".repeat(p.lives ?? 0)}
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    onClick={() => change(p.id, -1)}
-                    style={{
-                      flex: 1,
-                      padding: "13px 0",
-                      borderRadius: 10,
-                      background: "rgba(248,113,113,.14)",
-                      border: "1px solid rgba(248,113,113,.5)",
-                      color: C.red,
-                      fontSize: 17,
-                      fontWeight: 800,
-                      cursor: "pointer",
-                    }}
-                  >
-                    −1
-                  </button>
-                  <button
-                    onClick={() => change(p.id, 1)}
-                    style={{
-                      padding: "13px 11px",
-                      borderRadius: 10,
-                      background: "rgba(255,255,255,.05)",
-                      border: "1px solid rgba(255,255,255,.14)",
-                      color: C.dim,
-                      fontSize: 15,
-                      cursor: "pointer",
-                    }}
-                  >
-                    +1
-                  </button>
-                  <button
-                    onClick={() =>
-                      commit({
-                        ...st,
-                        players: st.players.map((q) =>
-                          q.id === p.id ? { ...q, killer: !q.killer } : q,
-                        ),
-                      })
-                    }
-                    title="Hit their own double — they're a killer"
-                    style={{
-                      padding: "13px 11px",
-                      borderRadius: 10,
-                      background: p.killer ? "rgba(52,211,153,.16)" : "rgba(255,255,255,.05)",
-                      border: `1px solid ${p.killer ? C.green : "rgba(255,255,255,.14)"}`,
-                      color: p.killer ? C.green : C.dim,
-                      fontSize: 15,
-                      cursor: "pointer",
-                    }}
-                  >
-                    🔪
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        {err && <div style={{ color: C.amber, fontSize: 12.5, paddingTop: 6 }}>{err}</div>}
-        <Foot code={code} />
-      </Shell>
-    );
-  }
-
-  // ══ 301 / 501 ═══════════════════════════════════════════════════════════
+  // ══ THE GAME ═══════════════════════════════════════════════════════════
   const players = st.players;
   const cur = players[st.turn % players.length];
   const won = st.winner ? players.find((p) => p.id === st.winner) : null;
@@ -682,7 +585,6 @@ export default function ScorePage() {
   return (
     <Shell>
       <Head
-        code={code}
         title={st.mode}
         sub={st.doubleOut ? "finish on a double" : "straight finish"}
         armed={armed}
@@ -1002,41 +904,84 @@ function Shell({ children }: { children: React.ReactNode }) {
 }
 
 function Head({
-  code,
   title,
   sub,
   armed,
   onClear,
 }: {
-  code: string;
   title?: string;
   sub?: string;
   armed?: boolean;
   onClear?: () => void;
 }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        marginBottom: 6,
-      }}
-    >
-      <div style={{ minWidth: 0 }}>
-        <div
+    <div style={{ marginBottom: 6 }}>
+      {/* Masthead (founder, 3 Dec 2026): the name, then where to get the
+          darts — the one thing a stranger scanning the wall needs told. */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "baseline",
+          flexWrap: "wrap",
+          gap: "0 8px",
+          lineHeight: 1.05,
+        }}
+      >
+        <span
           style={{
-            fontSize: 9.5,
-            fontWeight: 800,
-            letterSpacing: ".22em",
-            textTransform: "uppercase",
+            fontFamily: DISPLAY,
+            fontSize: 21,
             color: C.purple,
+            textTransform: "uppercase",
+            letterSpacing: ".02em",
           }}
         >
-          🎯 No Dice darts{code !== "house" ? ` · ${code}` : ""}
-        </div>
-        {title && (
+          No Dice Darts
+        </span>
+        <span
+          style={{
+            fontFamily: DISPLAY,
+            fontSize: 15,
+            color: C.dim,
+            textTransform: "uppercase",
+            letterSpacing: ".04em",
+          }}
+        >
+          // Ask at the bar for darts
+        </span>
+      </div>
+      {/* Says out loud what the board does on its own, so the next pair to
+          scan the code know why it is empty — and the last pair know where
+          their game went (founder, 3 Dec 2026). */}
+      <div
+        style={{
+          fontFamily: DISPLAY,
+          fontSize: 13,
+          color: C.dim,
+          textTransform: "uppercase",
+          letterSpacing: ".06em",
+          marginTop: 1,
+        }}
+      >
+        Scorecard clears after 10 minutes of no use
+      </div>
+      <div
+        style={{
+          height: 1,
+          background: `linear-gradient(90deg, ${C.purple}, rgba(168,85,247,0))`,
+          margin: "3px 0 5px",
+        }}
+      />
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          {title && (
           <div
             style={{
               fontFamily: DISPLAY,
@@ -1073,6 +1018,7 @@ function Head({
           {armed ? "Clear?" : "↺ New game"}
         </button>
       )}
+      </div>
     </div>
   );
 }
@@ -1088,11 +1034,11 @@ function Foot({ code }: { code: string }) {
         letterSpacing: ".04em",
       }}
     >
-      Everyone on{" "}
+      This board is yours — share{" "}
       <b style={{ color: C.purpleSoft }}>
         nodice.bar/score{code !== "house" ? `?g=${code}` : ""}
       </b>{" "}
-      sees this board
+      to let a mate score too
     </div>
   );
 }
