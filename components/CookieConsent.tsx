@@ -49,6 +49,10 @@ export default function CookieConsent() {
   // ordering terminal (not a personal browser), it sets no per-visitor cookies,
   // and the banner would cover the kiosk's bottom action bar.
   const isKiosk = pathname.startsWith("/onaroll/kiosk") || pathname === "/kiosk" || pathname.startsWith("/kiosk/");
+  // Same for the darts scoreboard — it is a shared tool scanned off a QR by
+  // the dartboard, it is one screen with no room for an overlay, it sets no
+  // cookies of its own, and nothing on it is tracked or advertised against.
+  const isScore = pathname === "/score" || pathname.startsWith("/score/");
 
   useEffect(() => {
     const existing = loadConsent();
@@ -84,7 +88,7 @@ export default function CookieConsent() {
     setCustomise(false);
   }
 
-  if (isAdmin || isKiosk || !visible) return null;
+  if (isAdmin || isKiosk || isScore || !visible) return null;
 
   return (
     <div

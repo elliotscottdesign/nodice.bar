@@ -53,3 +53,18 @@ Supabase project (rntcujcpsozvuxvmlejv). Clear your claim when done.
   is auth-only; service role bypasses) — buyer PII stays non-anon.
   Website still to deploy: `dj-deal-checkout` edge fn (mints code + inserts the
   entry) + stripe-webhook dj_deal handler (mark paid + email/SMS the code).
+
+- **SHIPPED — darts scoreboard at `nodice.bar/score`** (`tournament` lane,
+  3 Dec 2026). The QR by the dartboard points here: customers scan it and
+  score their own game, up to six players, 301 / 501 / killer. New files only:
+  `app/score/page.tsx` + `app/score/layout.tsx`, deliberately OUTSIDE the
+  `(public)` group so the page carries no header, no footer, no admin bar and
+  nothing to click through to. It imports nothing from `lib/` — the one server
+  it talks to is the `darts` edge function (team repo owns it), which reads and
+  writes one game's scores and touches no other table and no key. State lives
+  in `darts_games` (code → jsonb), one row per board; `?g=<code>` opens a
+  second board.
+  **Shared file touched:** `components/CookieConsent.tsx` — five lines adding
+  `/score` to the existing admin + kiosk skip list (it is one screen with no
+  room for an overlay and sets no cookies of its own). Claim cleared; if you
+  have that file open, merge rather than overwrite.
