@@ -30,6 +30,7 @@ import {
   recipeIsRebuildable,
 } from "@/lib/poster/rebuild";
 
+import { Hint } from "@/components/admin/InfoMode";
 const inputCls =
   "w-full rounded-md border border-cream/20 bg-ink px-3 py-2 text-sm text-cream placeholder:text-cream/35";
 
@@ -204,14 +205,16 @@ export default function DealsAdminClient() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-cream/60">
-          Drinks deals — each one makes its poster for the website, the zine cover
-          and the printed flyer, all from the fields you fill in here.
-        </p>
+        <Hint>
+          <p className="text-sm text-cream/60">
+            Drinks deals — each one makes its poster for the website, the zine cover
+            and the printed flyer, all from the fields you fill in here.
+          </p>
+        </Hint>
         <button
           type="button"
           onClick={() => setEditing("new")}
-          className="shrink-0 rounded-full bg-plonkPink px-5 py-2 text-xs font-bold uppercase tracking-wider text-white transition hover:brightness-110"
+          className="ml-auto shrink-0 rounded-full bg-plonkPink px-5 py-2 text-xs font-bold uppercase tracking-wider text-white transition hover:brightness-110"
         >
           + Add deal
         </button>
@@ -304,9 +307,11 @@ function Field({
       </span>
       {children}
       {hint && (
-        <span className="mt-1 block text-[10px] leading-relaxed text-cream/40">
-          {hint}
-        </span>
+        <Hint>
+          <span className="mt-1 block text-[10px] leading-relaxed text-cream/40">
+            {hint}
+          </span>
+        </Hint>
       )}
     </label>
   );
@@ -752,10 +757,12 @@ function DealForm({
                   onChange={setExtendRepeat}
                   allowNone={false}
                 />
-                <p className="text-[11px] text-cream/45">
-                  Adds the matching dates from then (skipping any that already
-                  exist), so it shows on the calendar going forward.
-                </p>
+                <Hint>
+                  <p className="text-[11px] text-cream/45">
+                    Adds the matching dates from then (skipping any that already
+                    exist), so it shows on the calendar going forward.
+                  </p>
+                </Hint>
               </div>
             )}
           </div>

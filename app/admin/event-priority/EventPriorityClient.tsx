@@ -12,6 +12,7 @@ import {
   type LeadBucket,
 } from "@/lib/db/leadPriority";
 
+import { Hint } from "@/components/admin/InfoMode";
 // =============================================================
 // Event priority — admin editor
 // =============================================================
@@ -221,10 +222,12 @@ export default function EventPriorityClient() {
                 <h3 className="font-display text-lg leading-tight text-cream/70">
                   Happy Hour
                 </h3>
-                <p className="mt-0.5 text-sm text-cream/45">
-                  Always loads last, after every other event and deal. Can't be
-                  moved (founder rule).
-                </p>
+                <Hint>
+                  <p className="mt-0.5 text-sm text-cream/45">
+                    Always loads last, after every other event and deal. Can't be
+                    moved (founder rule).
+                  </p>
+                </Hint>
               </div>
             </div>
           </div>

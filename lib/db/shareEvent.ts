@@ -45,6 +45,14 @@ export type ShareEvent = {
   /** Paid tickets so far — from the mirror tournaments row (trigger-maintained,
    *  anon-readable), falling back to the events counter. Drives "sold out". */
   paidCount: number;
+  // ── DJ early-bird drinks deal ──────────────────────────────────────────────
+  /** This event is a DJ night's pre-bought drinks deal (events.dj_night_key is
+   *  set). ENTRY IS ALWAYS FREE; what's sold is a redeemable drinks coupon, so
+   *  the page relabels its CTA + copy and buys via dj-deal-checkout. */
+  isDrinksDeal: boolean;
+  /** The deal's own label (the first ticket_type name), e.g.
+   *  "Early-bird drinks deal". Null when no tier is configured. */
+  dealLabel: string | null;
 };
 
 export async function loadShareEvent(id: string): Promise<ShareEvent | null> {
@@ -60,17 +68,38 @@ export async function loadShareEvent(id: string): Promise<ShareEvent | null> {
   if (error) throw error;
   if (!ev) return null;
 
+  // Is this a DJ night's drinks deal? Read dj_night_key in its OWN guarded query
+  // so the main event read never depends on the column existing — pre-migration
+  // (20261202000001) this just comes back false and every other /event page is
+  // unaffected.
+  let isDrinksDeal = false;
+  try {
+    const { data: keyRow, error: keyErr } = await sb
+      .from("events")
+      .select("dj_night_key")
+      .eq("id", id)
+      .maybeSingle();
+    if (!keyErr && keyRow && (keyRow as { dj_night_key?: string | null }).dj_night_key) {
+      isDrinksDeal = true;
+    }
+  } catch {
+    /* column missing / error → treat as not a drinks deal */
+  }
+
   // Price: first active ticket_type (pence) wins; else events.ticket_price,
   // which is stored in POUNDS as a numeric (e.g. "5.00") → convert to pence.
+  // The tier NAME is also the drinks-deal label on a DJ night.
   let pricePence: number | null = null;
+  let dealLabel: string | null = null;
   const { data: tt } = await sb
     .from("ticket_types")
-    .select("price_pence, active, sort_order")
+    .select("name, price_pence, active, sort_order")
     .eq("event_id", id)
     .eq("active", true)
     .order("sort_order", { ascending: true })
     .limit(1)
     .maybeSingle();
+  if (tt?.name) dealLabel = String(tt.name);
   if (tt?.price_pence != null) {
     pricePence = Number(tt.price_pence);
   } else if (ev.ticket_price != null) {
@@ -108,6 +137,8 @@ export async function loadShareEvent(id: string): Promise<ShareEvent | null> {
     bookable: Boolean(ev.bookable),
     max_attendees: (ev.max_attendees as number | null) ?? null,
     paidCount,
+    isDrinksDeal,
+    dealLabel,
   };
 }
 

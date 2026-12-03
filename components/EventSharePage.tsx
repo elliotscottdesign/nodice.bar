@@ -144,10 +144,11 @@ export default function EventSharePage({
   }
 
   const ev = state.ev;
-  const eyebrow =
-    (ev.subcategory && ev.subcategory.trim()) ||
-    (ev.category ? CATEGORY_EYEBROW[ev.category] : "") ||
-    "Special event";
+  const eyebrow = ev.isDrinksDeal
+    ? "Early Bird Deal"
+    : (ev.subcategory && ev.subcategory.trim()) ||
+      (ev.category ? CATEGORY_EYEBROW[ev.category] : "") ||
+      "Special event";
   const when = formatDate(ev.event_date);
   const timeRange = [formatTime(ev.start_time), formatTime(ev.end_time)]
     .filter(Boolean)
@@ -171,7 +172,9 @@ export default function EventSharePage({
     ev.pricePence != null
       ? ev.pricePence === 0
         ? "Free entry"
-        : `${formatPounds(ev.pricePence)} a ticket`
+        : ev.isDrinksDeal
+          ? `${formatPounds(ev.pricePence)} · ${ev.dealLabel || "Early Bird Deal"}`
+          : `${formatPounds(ev.pricePence)} a ticket`
       : null;
 
   // DEALS are always a compact pop-up, whatever's stored. Otherwise honour the
@@ -210,6 +213,8 @@ export default function EventSharePage({
       eventId={ev.id}
       eventName={ev.name}
       pricePence={ev.pricePence as number}
+      drinksDeal={ev.isDrinksDeal}
+      dealLabel={ev.dealLabel}
     />
   ) : (
     <div className="rounded-2xl border border-cream/15 bg-ink/40 px-6 py-10 text-center">

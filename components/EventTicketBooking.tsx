@@ -33,6 +33,9 @@ const SUPABASE_URL =
   "https://rntcujcpsozvuxvmlejv.supabase.co";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 const CHECKOUT_FN_URL = `${SUPABASE_URL}/functions/v1/event-checkout`;
+// A DJ night's early-bird drinks deal buys through its own endpoint, which mints
+// a redemption code onto an event_entries row. ENTRY IS ALWAYS FREE.
+const DJ_DEAL_FN_URL = `${SUPABASE_URL}/functions/v1/dj-deal-checkout`;
 
 let _stripePromise: Promise<StripeJs | null> | null = null;
 function getStripePromise(): Promise<StripeJs | null> {
@@ -101,10 +104,17 @@ export default function EventTicketBooking({
   eventId,
   eventName,
   pricePence,
+  drinksDeal = false,
+  dealLabel,
 }: {
   eventId: string;
   eventName: string;
   pricePence: number;
+  /** DJ early-bird drinks deal: buy a pre-bought drink coupon (code at the bar),
+   *  not admission. Switches the endpoint + relabels. Entry stays free. */
+  drinksDeal?: boolean;
+  /** The deal's label (ticket tier name), shown in the drinks-deal copy. */
+  dealLabel?: string | null;
 }) {
   const [phase, setPhase] = useState<Phase>("form");
   const [error, setError] = useState("");
@@ -118,6 +128,8 @@ export default function EventTicketBooking({
 
   const isFree = pricePence === 0;
   const feeLabel = formatPounds(pricePence);
+  const checkoutUrl = drinksDeal ? DJ_DEAL_FN_URL : CHECKOUT_FN_URL;
+  const dealName = (dealLabel && dealLabel.trim()) || "Early Bird Deal";
 
   const elementsOptions = useMemo<StripeElementsOptions | null>(
     () =>
@@ -162,7 +174,7 @@ export default function EventTicketBooking({
 
       setSubmitting(true);
       try {
-        const res = await fetch(CHECKOUT_FN_URL, {
+        const res = await fetch(checkoutUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -210,7 +222,7 @@ export default function EventTicketBooking({
         setSubmitting(false);
       }
     },
-    [eventId, name, email, phone, marketingOptIn],
+    [eventId, name, email, phone, marketingOptIn, checkoutUrl],
   );
 
   if (phase === "paid") {
@@ -220,12 +232,20 @@ export default function EventTicketBooking({
           {isFree ? "You're on the list" : "Payment received"}
         </div>
         <h3 className="mt-3 font-display text-3xl uppercase tracking-wider text-cream">
-          You&apos;re in
+          You&apos;re sorted
         </h3>
-        <p className="mx-auto mt-3 max-w-sm text-sm text-cream/70">
-          We&apos;ve got your {isFree ? "spot" : "ticket"} for {eventName}. Check
-          your email for confirmation, see you on the night.
-        </p>
+        {drinksDeal ? (
+          <p className="mx-auto mt-3 max-w-sm text-sm text-cream/70">
+            Your {dealName} for {eventName} is booked. We&apos;ve emailed and
+            texted your <strong className="text-cream">code</strong> — show it at
+            the bar on the night to claim your drink. Entry is free, just turn up.
+          </p>
+        ) : (
+          <p className="mx-auto mt-3 max-w-sm text-sm text-cream/70">
+            We&apos;ve got your {isFree ? "spot" : "ticket"} for {eventName}. Check
+            your email for confirmation, see you on the night.
+          </p>
+        )}
       </div>
     );
   }
@@ -233,8 +253,19 @@ export default function EventTicketBooking({
   return (
     <div className="rounded-2xl border border-cream/15 bg-ink/40 p-6 sm:p-8">
       <div className="text-[11px] font-bold uppercase tracking-[0.3em] text-plonkPink">
-        {isFree ? "Free entry · sign up" : `Get tickets · ${feeLabel}`}
+        {isFree
+          ? "Free entry · sign up"
+          : drinksDeal
+            ? `Early Bird Deal · ${feeLabel}`
+            : `Get tickets · ${feeLabel}`}
       </div>
+      {drinksDeal && (
+        <p className="mt-2 text-sm leading-snug text-cream/70">
+          Entry is <strong className="text-cream">free</strong> — no door charge.
+          This buys the {dealName}, redeemed at the bar with a code we email +
+          text you.
+        </p>
+      )}
 
       {phase === "form" || phase === "error" ? (
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -306,7 +337,9 @@ export default function EventTicketBooking({
               ? "One sec…"
               : isFree
                 ? "Sign up"
-                : `Continue to payment · ${feeLabel}`}
+                : drinksDeal
+                  ? `Get the Early Bird Deal · ${feeLabel}`
+                  : `Continue to payment · ${feeLabel}`}
           </button>
         </form>
       ) : null}

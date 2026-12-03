@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { loadAllContent, saveContentValue } from "@/lib/db/content";
+import { Hint } from "@/components/admin/InfoMode";
 
 // =============================================================
 // NavLinksEditor — purpose-built header nav editor
@@ -157,13 +158,15 @@ export default function NavLinksEditor() {
           <h2 className="font-display text-2xl uppercase tracking-wider">
             Top nav links
           </h2>
-          <p className="mt-1 max-w-prose text-sm text-cream/65">
-            The links across the top of every public page. Use a path
-            like <code className="text-plonkTeal">/pool</code> for
-            internal pages, or a full URL like{" "}
-            <code className="text-plonkTeal">https://instagram.com/…</code>{" "}
-            for external links (those open in a new tab).
-          </p>
+          <Hint>
+            <p className="mt-1 max-w-prose text-sm text-cream/65">
+              The links across the top of every public page. Use a path
+              like <code className="text-plonkTeal">/pool</code> for
+              internal pages, or a full URL like{" "}
+              <code className="text-plonkTeal">https://instagram.com/…</code>{" "}
+              for external links (those open in a new tab).
+            </p>
+          </Hint>
         </div>
       </div>
 

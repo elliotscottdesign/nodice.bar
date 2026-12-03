@@ -77,6 +77,56 @@ function textToHtml(bodyText: string): string {
     .join("");
 }
 
+// Format an ISO date as a readable email attribution line, e.g.
+// "Mon, 24 Nov 2026 at 14:03".
+function formatQuoteDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      weekday: "short", day: "numeric", month: "short", year: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Europe/London",
+    }).format(d).replace(",", "").replace(/(\d{4}) /, "$1 at ");
+  } catch {
+    return d.toUTCString();
+  }
+}
+
+// Build the quoted-original block (attribution line + blockquote) that sits
+// beneath the office's reply, so the customer sees the message they're being
+// replied to — the way a normal email thread reads. Returns {html, text}; both
+// empty when there's nothing to quote.
+function buildQuote(
+  prev: { body?: string; created_at?: string } | null,
+  who: { name?: string; email?: string },
+): { html: string; text: string } {
+  const raw = (prev?.body ?? "").trim();
+  if (!raw) return { html: "", text: "" };
+  // Cap very long originals so the reply email stays readable.
+  const original = raw.length > 4000 ? raw.slice(0, 4000) + "\n…" : raw;
+  const name = (who.name ?? "").trim();
+  const email = (who.email ?? "").trim();
+  const whoLabel = name && email ? `${name} <${email}>` : (name || email || "they");
+  const whenStr = formatQuoteDate(prev?.created_at);
+  const attribution = whenStr
+    ? `On ${whenStr}, ${whoLabel} wrote:`
+    : `${whoLabel} wrote:`;
+
+  const html =
+    `<div style="margin-top:24px;padding-top:16px;border-top:1px solid rgba(245,239,227,0.15);">` +
+    `<p style="margin:0 0 10px;font-size:12px;color:rgba(245,239,227,0.5);">${esc(attribution)}</p>` +
+    `<blockquote style="margin:0;padding:4px 0 4px 14px;border-left:2px solid rgba(245,239,227,0.25);color:rgba(245,239,227,0.6);font-size:14px;line-height:1.5;">` +
+    `${esc(original).replace(/\n/g, "<br>")}` +
+    `</blockquote></div>`;
+
+  const text =
+    `\n\n${attribution}\n` +
+    original.split("\n").map((l) => `> ${l}`).join("\n");
+
+  return { html, text };
+}
+
 // Wrap already-safe inner HTML in the branded No Dice email shell.
 function renderHtml(innerHtml: string): string {
   const paras = innerHtml;
@@ -121,7 +171,6 @@ Deno.serve(async (req) => {
   const innerHtml = b.html_body && b.html_body.trim()
     ? sanitizeHtml(b.html_body)
     : textToHtml(bodyText);
-  const emailHtml = renderHtml(innerHtml);
 
   const { data: e, error } = await db
     .from("enquiries")
@@ -134,6 +183,32 @@ Deno.serve(async (req) => {
   if (!EMAIL_RE.test(email)) {
     return json({ error: "This enquiry has no valid email to reply to." }, 400);
   }
+
+  // Quote the customer's last inbound message beneath the reply, so they see the
+  // context they're being replied to (a normal email thread read). Falls back to
+  // nothing if this is the first message out. Best-effort — a lookup failure must
+  // never block the reply.
+  let prev: { body?: string; created_at?: string } | null = null;
+  try {
+    const { data: lastIn } = await db
+      .from("enquiry_messages")
+      .select("body, created_at")
+      .eq("enquiry_id", enquiryId)
+      .eq("direction", "in")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    prev = lastIn ?? null;
+  } catch { /* ignore — send without a quote */ }
+  const quote = buildQuote(prev, {
+    name: (e as { contact_name?: string }).contact_name,
+    email,
+  });
+
+  // The actual email body = the office's reply + the quoted original.
+  // bodyText (reply only) is what we log on the thread.
+  const emailHtml = renderHtml(innerHtml + quote.html);
+  const emailText = bodyText + quote.text;
 
   const subject =
     (b.subject ?? "").trim() ||
@@ -150,7 +225,7 @@ Deno.serve(async (req) => {
         app: APP_TAG,
         to: email,
         subject,
-        body: bodyText,
+        body: emailText,
         html: emailHtml,
         reply_to_message_id: (e as { email_message_id?: string }).email_message_id || "",
       }),
@@ -173,7 +248,7 @@ Deno.serve(async (req) => {
         reply_to: REPLY_TO,
         subject,
         html: emailHtml,
-        text: bodyText,
+        text: emailText,
       }),
     });
     if (!res.ok) {
