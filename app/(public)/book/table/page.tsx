@@ -27,6 +27,8 @@ import {
 import DatePickerInput from "@/components/admin/DatePickerInput";
 import BrandSelect from "@/components/BrandSelect";
 import Link from "next/link";
+import { createDepositLink } from "@/lib/db/deposits";
+import { depositLink, depositPolicyCopy } from "@/lib/deposits";
 
 // =============================================================
 // /book/table — bar table reservation (FREE)
@@ -373,7 +375,28 @@ function TableBookingPageInner() {
       // status: 'confirmed' (auto-confirmed, email sent now) or 'pending'
       // (venue already at capacity for this slot — staff will review).
       const body = await res.json().catch(() => ({}));
-      setBookingStatus(body?.status === "pending" ? "pending" : "confirmed");
+      const status = body?.status === "pending" ? "pending" : "confirmed";
+      const reservationId = body?.reservation_id as string | undefined;
+
+      // No-show card hold (founder rule, LOCKED 3 Dec 2026): every CONFIRMED
+      // online table booking saves a card at £10/head via Stripe — nothing is
+      // charged now. Send the customer to the hosted card-save page, which
+      // also doubles as their manage/cancel page. If the hold can't be set up
+      // we don't block the booking (it's already saved) — fall back to the
+      // normal confirmation screen. Pending (office-review) bookings aren't
+      // confirmed yet, so we don't ask for a card here — the office sends a
+      // deposit link if/when they confirm.
+      if (status === "confirmed" && reservationId) {
+        try {
+          const hold = await createDepositLink(reservationId);
+          window.location.href = depositLink(hold.deposit_token);
+          return;
+        } catch {
+          /* fall through to the normal confirmation screen */
+        }
+      }
+
+      setBookingStatus(status);
       setSuccess(true);
     } catch (err) {
       setError(
@@ -899,6 +922,14 @@ function TableBookingPageInner() {
               </span>
             </label>
 
+            {/* No-show card hold — set before they commit. Copy reads the
+                live rate, never a hard-coded figure (founder rule). */}
+            <div className="rounded-xl border border-plonkTeal/30 bg-plonkTeal/5 px-5 py-4 text-sm leading-relaxed text-cream/85">
+              <span className="font-bold text-plonkTeal">Holding your table:</span>{" "}
+              {depositPolicyCopy()} You'll save your card on the next step —
+              Stripe-secured, we never see the number.
+            </div>
+
             {error && (
               <div className="rounded-lg border border-plonkPink/40 bg-plonkPink/10 px-4 py-3 text-sm text-plonkPink">
                 {error}
@@ -914,7 +945,8 @@ function TableBookingPageInner() {
             </button>
 
             <p className="text-center text-xs text-cream/55">
-              Free to reserve. We'll email to confirm.
+              Nothing charged now — your card is saved to hold the table. Free
+              cancellation up to 24 hours before.
             </p>
             </>
             )}

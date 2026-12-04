@@ -24,6 +24,7 @@ import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
 import PayStatusChip from "@/components/admin/PayStatusChip";
 import EnquiryLink from "@/components/admin/EnquiryLink";
+import DepositControl from "@/components/admin/DepositControl";
 import Notice from "@/components/Notice";
 
 const STRIPE_PAYMENT_URL = (pi: string) =>
@@ -825,6 +826,11 @@ export default function BarReservationsClient({
                     ? "🎟 Edit invitation"
                     : "🎟 Invitation maker"}
                 </button>
+                {/* No-show deposit — card-save link for this table booking.
+                    Office types heads → single-use /deposit link to send. */}
+                {r.kind === "table" && (
+                  <DepositControl r={r} onReload={reload} />
+                )}
                 {r.stripe_payment_intent_id && (
                   <a
                     href={STRIPE_PAYMENT_URL(r.stripe_payment_intent_id)}

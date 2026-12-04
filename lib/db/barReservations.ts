@@ -64,6 +64,26 @@ export type DbBarReservation = {
   poster_recipe: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
+  // ── No-show deposit (card saved via Stripe SetupIntent, nothing taken
+  //    up front — see lib/db/deposits.ts + supabase/functions/deposit-*).
+  //    All nullable; present on every row because loaders use select("*").
+  deposit_heads?: number | null;
+  deposit_rate_pence?: number | null;
+  deposit_pence?: number | null;
+  hold_status?:
+    | "link_sent"
+    | "held"
+    | "released"
+    | "charged"
+    | "charge_failed"
+    | "cancelled"
+    | null;
+  deposit_token?: string | null;
+  card_saved_at?: string | null;
+  arrived_at?: string | null;
+  released_at?: string | null;
+  charged_at?: string | null;
+  cancelled_at?: string | null;
 };
 
 // Save / clear the invitation the office built for this booking. Minimal
