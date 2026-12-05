@@ -340,6 +340,23 @@ Deno.serve(async (req) => {
     );
   }
 
+  // Log this confirmation / summary on the enquiry thread as an outbound email,
+  // so the CRM shows the full chain of confirms (the first one when the booking
+  // is made, and every amend/cancel re-send after). Best-effort — a logging
+  // failure must never fail the send that already succeeded. (Sent via Resend,
+  // so it never lands in Gmail Sent; the Sent-scanner won't double-log it.)
+  await db
+    .from("enquiry_messages")
+    .insert({
+      enquiry_id: enquiryId,
+      direction: "out",
+      channel: "email",
+      via: "crm",
+      subject,
+      body: renderText(enq).slice(0, 8000),
+    })
+    .then(() => {}, () => {});
+
   await db
     .from("enquiries")
     .update({ last_emailed_at: new Date().toISOString() })

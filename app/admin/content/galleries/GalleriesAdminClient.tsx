@@ -20,6 +20,7 @@ import ImagePositioner from "@/components/admin/ImagePositioner";
 import MediaPicker from "@/components/admin/MediaPicker";
 import { createPortal } from "react-dom";
 import type { ImageDisplay } from "@/lib/content";
+import { Hint } from "@/components/admin/InfoMode";
 
 // Every gallery the public site reads from. New galleries can be added
 // here (and consumed by the page that needs them); the admin will then
@@ -575,9 +576,11 @@ export default function GalleriesAdminClient() {
                     }`}
                   >
                     <p className="text-sm font-medium text-cream">{g.label}</p>
-                    <p className="mt-0.5 text-xs text-cream/55">
-                      {g.description}
-                    </p>
+                    <Hint>
+                      <p className="mt-0.5 text-xs text-cream/55">
+                        {g.description}
+                      </p>
+                    </Hint>
                     <p className="mt-1 text-[10px] uppercase tracking-widest text-cream/40">
                       {count} image{count === 1 ? "" : "s"}
                     </p>
@@ -668,9 +671,11 @@ export default function GalleriesAdminClient() {
               </p>
             ) : (
               <>
-                <p className="px-5 pt-1 text-[11px] uppercase tracking-widest text-cream/40">
-                  Drag any card to reorder · drop on the slot you want
-                </p>
+                <Hint>
+                  <p className="px-5 pt-1 text-[11px] uppercase tracking-widest text-cream/40">
+                    Drag any card to reorder · drop on the slot you want
+                  </p>
+                </Hint>
                 <ul className="grid gap-3 px-5 py-5 sm:grid-cols-2 lg:grid-cols-3">
                   {images.map((g) => {
                     const isDragging = dragId === g.id;
@@ -802,9 +807,11 @@ export default function GalleriesAdminClient() {
                 <div className="flex items-center justify-between gap-3 border-b border-cream/10 px-5 py-4">
                   <div className="min-w-0">
                     <h3 className="font-display text-xl">Reposition image</h3>
-                    <p className="truncate text-xs text-cream/55">
-                      Drag · zoom · toggle fit · save when happy
-                    </p>
+                    <Hint>
+                      <p className="truncate text-xs text-cream/55">
+                        Drag · zoom · toggle fit · save when happy
+                      </p>
+                    </Hint>
                   </div>
                   <button
                     type="button"

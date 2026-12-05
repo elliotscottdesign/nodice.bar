@@ -14,6 +14,7 @@ import {
 import { uploadImage } from "@/lib/db/media";
 import { getImageSpec, specCaption } from "@/lib/imageSpecs";
 import { serialiseImageValue, type ImageDisplay } from "@/lib/content";
+import { Hint } from "@/components/admin/InfoMode";
 
 function describe(err: unknown, fallback: string) {
   if (err instanceof Error) return err.message;
@@ -180,7 +181,9 @@ function FieldEditor({
           <code className="text-[10px] text-cream/35">{row.key}</code>
         </div>
         {row.helper && (
-          <p className="mb-3 text-xs text-cream/55">{row.helper}</p>
+          <Hint>
+            <p className="mb-3 text-xs text-cream/55">{row.helper}</p>
+          </Hint>
         )}
         <KindInput
           kind={row.field_kind}
@@ -390,23 +393,25 @@ function ImageInput({
 // straight from lib/imageSpecs so docs and UI stay in lock-step.
 export function SpecCaption({ spec }: { spec: ReturnType<typeof getImageSpec> }) {
   return (
-    <div
-      className={`rounded-lg border px-3 py-2 text-xs ${
-        spec.inferred
-          ? "border-plonkTeal/30 bg-plonkTeal/5 text-plonkTeal"
-          : "border-cream/15 bg-ink/30 text-cream/70"
-      }`}
-    >
-      <span className="font-semibold text-cream/90">
-        Recommended:&nbsp;
-      </span>
-      <span>
-        {spec.width.toLocaleString()}×{spec.height.toLocaleString()}px,{" "}
-        {spec.orientation} ({spec.aspectLabel}), JPEG under {spec.maxKb}KB.
-      </span>
-      {spec.notes && (
-        <p className="mt-1 text-[11px] italic opacity-80">{spec.notes}</p>
-      )}
-    </div>
+    <Hint>
+      <div
+        className={`rounded-lg border px-3 py-2 text-xs ${
+          spec.inferred
+            ? "border-plonkTeal/30 bg-plonkTeal/5 text-plonkTeal"
+            : "border-cream/15 bg-ink/30 text-cream/70"
+        }`}
+      >
+        <span className="font-semibold text-cream/90">
+          Recommended:&nbsp;
+        </span>
+        <span>
+          {spec.width.toLocaleString()}×{spec.height.toLocaleString()}px,{" "}
+          {spec.orientation} ({spec.aspectLabel}), JPEG under {spec.maxKb}KB.
+        </span>
+        {spec.notes && (
+          <p className="mt-1 text-[11px] italic opacity-80">{spec.notes}</p>
+        )}
+      </div>
+    </Hint>
   );
 }

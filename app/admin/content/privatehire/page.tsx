@@ -1,5 +1,6 @@
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import ContentEditor from "@/components/admin/ContentEditor";
+import { Hint } from "@/components/admin/InfoMode";
 
 export const metadata = { title: "Private hire content — No Dice Admin" };
 
@@ -31,10 +32,12 @@ export default function PrivateHireContentPage() {
       >
         <span>
           <span className="font-bold">🖼 Venue photo scroller</span>
-          <span className="mt-0.5 block text-xs text-cream/70">
-            Add or reorder the full-width venue photos at the top of this page
-            (shared with /xmas). Shows placeholders until you upload.
-          </span>
+          <Hint>
+            <span className="mt-0.5 block text-xs text-cream/70">
+              Add or reorder the full-width venue photos at the top of this page
+              (shared with /xmas). Shows placeholders until you upload.
+            </span>
+          </Hint>
         </span>
         <span className="shrink-0 rounded-full bg-plonkTeal px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-white">
           Manage photos →

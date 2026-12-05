@@ -46,6 +46,7 @@ import {
   type PosterTreatment,
 } from "@/lib/poster/engine";
 
+import { Hint } from "@/components/admin/InfoMode";
 function describe(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
@@ -313,6 +314,9 @@ export default function EventPosterStudio({
   // Headline size dial (1 = the standard DJ-poster size). The founder can make
   // the event name bigger (photo shrinks) or smaller (photo grows).
   const [titleScale, setTitleScale] = useState(saved.titleSize ?? 1);
+  // Deal info-block text size dial (1 = standard). Bigger info text, the photo
+  // shrinks; smaller, it grows. Only the deal layout draws that block.
+  const [bodyScale, setBodyScale] = useState(saved.bodySize ?? 1);
 
   // When this event already has a finished poster but was built before the maker
   // recorded its recipe (poster_recipe is null), there's nothing to rebuild the
@@ -497,6 +501,7 @@ export default function EventPosterStudio({
         mode,
         treatment,
         titleScale,
+        bodyScale,
         // One loaded photo → a single full-frame image (byte-identical to
         // before); several → the grid, in list order, each with its own
         // exposure + reposition.
@@ -528,6 +533,7 @@ export default function EventPosterStudio({
       colour,
       treatment,
       titleScale,
+      bodyScale,
       photos,
     ],
   );
@@ -773,6 +779,7 @@ export default function EventPosterStudio({
           colour,
           treatment,
           titleSize: titleScale,
+          bodySize: bodyScale,
           detail: detail.trim(),
           price: price.trim(),
           photos: photos
@@ -934,12 +941,14 @@ export default function EventPosterStudio({
                   ✎ Edit / replace
                 </button>
               </div>
-              <p className="mt-2 text-[10px] leading-relaxed text-cream/45">
-                This is the poster already saved on this event. It was made
-                before the maker could remember its settings, so the controls
-                start fresh — your saved poster stays exactly as it is until you
-                build a new one and save over it.
-              </p>
+              <Hint>
+                <p className="mt-2 text-[10px] leading-relaxed text-cream/45">
+                  This is the poster already saved on this event. It was made
+                  before the maker could remember its settings, so the controls
+                  start fresh — your saved poster stays exactly as it is until you
+                  build a new one and save over it.
+                </p>
+              </Hint>
             </div>
           ) : canRender ? (
             <div className="relative w-full max-w-[236px]">
@@ -984,14 +993,16 @@ export default function EventPosterStudio({
               post and story never carry it. Deals use their price circle in that
               corner instead. */}
           {!isDeal && (
-            <p className="mt-3 w-full max-w-[236px] text-[10px] leading-relaxed text-cream/40">
-              The A3 print has a QR in its top-right corner that opens{" "}
-              <span className="break-all text-cream/60">
-                {(qrTarget || eventQrUrl(date)).replace(/^https:\/\//, "")}
-              </span>{" "}
-              when scanned. It's always on the print — the Instagram post and
-              story don&apos;t carry it.
-            </p>
+            <Hint>
+              <p className="mt-3 w-full max-w-[236px] text-[10px] leading-relaxed text-cream/40">
+                The A3 print has a QR in its top-right corner that opens{" "}
+                <span className="break-all text-cream/60">
+                  {(qrTarget || eventQrUrl(date)).replace(/^https:\/\//, "")}
+                </span>{" "}
+                when scanned. It's always on the print — the Instagram post and
+                story don&apos;t carry it.
+              </p>
+            </Hint>
           )}
         </div>
 
@@ -1075,10 +1086,12 @@ export default function EventPosterStudio({
                   </div>
                 )}
                 {textBox ? (
-                  <p className="text-[10px] leading-relaxed text-cream/45">
-                    Text poster — the info fills the space, no photo. Edit the
-                    info in the fields above.
-                  </p>
+                  <Hint>
+                    <p className="text-[10px] leading-relaxed text-cream/45">
+                      Text poster — the info fills the space, no photo. Edit the
+                      info in the fields above.
+                    </p>
+                  </Hint>
                 ) : (
                   <>
                     <div className="flex flex-wrap gap-2">
@@ -1110,11 +1123,13 @@ export default function EventPosterStudio({
                         🗂 Library
                       </button>
                     </div>
-                    <p className="text-[10px] leading-relaxed text-cream/40">
-                      Add one picture, or several for a grid (up to {MAX_PHOTOS})
-                      — a line-up, a b2b, a spread. One picture fills the frame as
-                      before.
-                    </p>
+                    <Hint>
+                      <p className="text-[10px] leading-relaxed text-cream/40">
+                        Add one picture, or several for a grid (up to {MAX_PHOTOS})
+                        — a line-up, a b2b, a spread. One picture fills the frame as
+                        before.
+                      </p>
+                    </Hint>
                   </>
                 )}
                 <label className="block">
@@ -1274,13 +1289,15 @@ export default function EventPosterStudio({
                     </button>
                   ))}
                 </div>
-                <p className="text-[10px] leading-relaxed text-cream/40">
-                  {treatment === "natural"
-                    ? "The full photo in colour on the post and story. The A3 print desaturates it to black-and-white so it prints clean on paper."
-                    : treatment === "whites"
-                      ? "Greyscale photo — anything white turns the poster colour. The Exposure dial sets how much colour comes through. The A3 prints onto coloured paper."
-                      : "Scatter halftone — the standard No Dice look. The A3 prints black on coloured paper."}
-                </p>
+                <Hint>
+                  <p className="text-[10px] leading-relaxed text-cream/40">
+                    {treatment === "natural"
+                      ? "The full photo in colour on the post and story. The A3 print desaturates it to black-and-white so it prints clean on paper."
+                      : treatment === "whites"
+                        ? "Greyscale photo — anything white turns the poster colour. The Exposure dial sets how much colour comes through. The A3 prints onto coloured paper."
+                        : "Scatter halftone — the standard No Dice look. The A3 prints black on coloured paper."}
+                  </p>
+                </Hint>
               </div>
             </div>
           </div>
@@ -1424,25 +1441,59 @@ export default function EventPosterStudio({
                 className="w-full touch-none py-1 accent-plonkPink"
               />
             </label>
-            <p className="text-[10px] leading-relaxed text-cream/40">
-              Bigger title, smaller picture — and the other way round.
-            </p>
+            <Hint>
+              <p className="text-[10px] leading-relaxed text-cream/40">
+                Bigger title, smaller picture — and the other way round.
+              </p>
+            </Hint>
           </div>
+
+          {/* Info size — deals only (the deal layout is the one that draws a
+              full-width block of info text under the headline). */}
+          {isDeal && (
+            <div>
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                Info size
+              </p>
+              <label className="block">
+                <span className="flex justify-between text-[10px] text-cream/45">
+                  <span>The deal wording on the poster</span>
+                  <span>{Math.round(bodyScale * 100)}%</span>
+                </span>
+                <input
+                  type="range"
+                  min="0.7"
+                  max="1.4"
+                  step="0.05"
+                  value={bodyScale}
+                  onChange={(e) => setBodyScale(Number(e.target.value))}
+                  className="w-full touch-none py-1 accent-plonkPink"
+                />
+              </label>
+              <Hint>
+                <p className="text-[10px] leading-relaxed text-cream/40">
+                  Bigger info text, smaller picture — and the other way round.
+                </p>
+              </Hint>
+            </div>
+          )}
 
           {/* Words on the poster */}
           <div className={hideCopyInputs ? "hidden" : ""}>
             <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-cream/55">
               Words on the poster
             </p>
-            <p className="mb-2 text-[10px] leading-relaxed text-cream/40">
-              The name, date and time come from the event above. These two are
-              optional — leave them blank and the poster is just the name, the
-              picture and the date.
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <Hint>
+              <p className="mb-2 text-[10px] leading-relaxed text-cream/40">
+                The name, date and time come from the event above. These two are
+                optional — leave them blank and the poster is just the name, the
+                picture and the date.
+              </p>
+            </Hint>
+            <div className="space-y-2">
               <label className="block">
                 <span className="mb-1 flex items-center justify-between gap-2 text-[10px] text-cream/45">
-                  <span>One short line (optional)</span>
+                  <span>Information (optional)</span>
                   <button
                     type="button"
                     onClick={() => setShowDetail((v) => !v)}
@@ -1456,16 +1507,19 @@ export default function EventPosterStudio({
                     {showDetail ? "● On" : "Off"}
                   </button>
                 </span>
-                <input
+                <textarea
                   value={detail}
                   disabled={!showDetail}
                   onChange={(e) => {
                     setDetailTouched(true);
                     setDetail(e.target.value);
                   }}
-                  maxLength={70}
-                  placeholder="e.g. Prizes all night"
-                  className={`w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-xs text-cream placeholder:text-cream/35 ${
+                  rows={4}
+                  maxLength={300}
+                  placeholder={
+                    "Type as much as you like — it wraps onto the poster.\nPress Return for a new line, or leave a blank line for a gap."
+                  }
+                  className={`w-full resize-y rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-xs leading-relaxed text-cream placeholder:text-cream/35 ${
                     showDetail ? "" : "opacity-40"
                   }`}
                 />
@@ -1553,13 +1607,15 @@ export default function EventPosterStudio({
           {/* Export + save */}
           <div className="space-y-2 border-t border-cream/10 pt-4">
             {isDeal && (
-              <p className="mb-1 rounded-lg border border-plonkYellow/25 bg-plonkYellow/5 p-2 text-[10px] leading-relaxed text-cream/60">
-                This is a <strong className="text-plonkYellow">deal</strong>, so
-                its poster is built page-shaped. Saving it puts it on
-                nodice.bar/events and makes it the front cover of the printed
-                drinks zine — where it&apos;s flipped to black ink on the
-                coloured paper, so a light colour here reads cleanest.
-              </p>
+              <Hint>
+                <p className="mb-1 rounded-lg border border-plonkYellow/25 bg-plonkYellow/5 p-2 text-[10px] leading-relaxed text-cream/60">
+                  This is a <strong className="text-plonkYellow">deal</strong>, so
+                  its poster is built page-shaped. Saving it puts it on
+                  nodice.bar/events and makes it the front cover of the printed
+                  drinks zine — where it&apos;s flipped to black ink on the
+                  coloured paper, so a light colour here reads cleanest.
+                </p>
+              </Hint>
             )}
             {onSave && (
               <>
@@ -1578,12 +1634,14 @@ export default function EventPosterStudio({
                   </div>
                 )}
                 {showSaved ? (
-                  <p className="rounded-lg border border-cream/12 bg-ink/40 px-3 py-2 text-[10px] leading-relaxed text-cream/55">
-                    Showing the poster already saved on this event. Press{" "}
-                    <span className="font-bold text-cream">✎ Edit / replace</span>{" "}
-                    on the poster above to change it — nothing is saved over until
-                    you do.
-                  </p>
+                  <Hint>
+                    <p className="rounded-lg border border-cream/12 bg-ink/40 px-3 py-2 text-[10px] leading-relaxed text-cream/55">
+                      Showing the poster already saved on this event. Press{" "}
+                      <span className="font-bold text-cream">✎ Edit / replace</span>{" "}
+                      on the poster above to change it — nothing is saved over until
+                      you do.
+                    </p>
+                  </Hint>
                 ) : (
                   <button
                     type="button"
@@ -1595,9 +1653,11 @@ export default function EventPosterStudio({
                   </button>
                 )}
                 {saveHint && (
-                  <p className="text-[10px] leading-relaxed text-cream/45">
-                    {saveHint}
-                  </p>
+                  <Hint>
+                    <p className="text-[10px] leading-relaxed text-cream/45">
+                      {saveHint}
+                    </p>
+                  </Hint>
                 )}
               </>
             )}

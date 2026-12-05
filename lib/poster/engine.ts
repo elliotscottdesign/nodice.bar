@@ -854,6 +854,14 @@ export type EventPosterInput = {
    * the photo more room. Clamped to a sane range.
    */
   titleScale?: number;
+  /**
+   * Body-text size multiplier for a DEAL poster's info block (default 1).
+   * Scales the full-width detail/rules text under the headline — bigger text,
+   * the photo gets pushed down and shrinks, and the other way round. Only the
+   * deal layout draws that block, so it has no effect on other posters.
+   * Clamped to the same sane range as the headline dial.
+   */
+  bodyScale?: number;
   colour: string;
   size?: PosterSize;
   mode?: PosterMode;
@@ -894,6 +902,7 @@ export async function renderEventPoster({
   exposure = 1,
   treatment = "scatter",
   titleScale = 1,
+  bodyScale = 1,
   img,
   imgs = null,
   qrUrl,
@@ -1028,6 +1037,8 @@ export async function renderEventPoster({
   // a 4th line + more block height, so it visibly gets bigger and the photo
   // below it shrinks); <1 shrinks it, giving the photo room.
   const ts = Math.max(0.6, Math.min(1.6, titleScale || 1));
+  // Deal info-block size dial (default 1), same clamp as the headline's.
+  const bs = Math.max(0.6, Math.min(1.6, bodyScale || 1));
   const usableH = H - S.safeTop - S.safeBottom - 2 * m;
   const head = fitDisplayBlock(
     ctx,
@@ -1059,7 +1070,7 @@ export async function renderEventPoster({
     // area below (drawn later). Keep the normal gap before that block.
     y += Math.round(SB * 0.02);
   } else if (d && dealLayout) {
-    const px = Math.round(SB * 0.05);
+    const px = Math.round(SB * 0.05 * bs);
     ctx.font = `${px}px "${FONT_FAMILY}"`;
     // Honour explicit line breaks (the Return key) AND wrap each line that's
     // still too wide — so founders can lay the info out by hand or let it flow.
@@ -1080,7 +1091,29 @@ export async function renderEventPoster({
     }
     y += Math.round(SB * 0.02);
   } else if (d) {
-    line(d.toUpperCase(), 0.044, 0.02);
+    // Event / special posters: the info line now runs over as many lines as
+    // typed. Return starts a new line and a blank line leaves a gap, and each
+    // line is wrapped at a FIXED size so a long line flows to the next line
+    // (instead of shrinking) and every line reads the same. A short single
+    // line is unchanged — it still sits at 0.044.
+    const px = Math.round(SB * 0.044);
+    ctx.font = `${px}px "${FONT_FAMILY}"`;
+    const dlines = d
+      .toUpperCase()
+      .split(/\r?\n/)
+      .flatMap((para) =>
+        para.trim()
+          ? wrapVarying(ctx, para.trim().split(/\s+/), px, () => x1 - x0)
+          : [""],
+      );
+    for (let i = 0; i < dlines.length; i++) {
+      const l = dlines[i];
+      const mm = ctx.measureText(l || "M");
+      if (l) ctx.fillText(l, x0, y + mm.actualBoundingBoxAscent);
+      y += mm.actualBoundingBoxAscent + mm.actualBoundingBoxDescent;
+      if (i < dlines.length - 1) y += Math.round(px * 0.14);
+    }
+    y += Math.round(SB * 0.02);
   }
   // Optional price line, a touch bigger — it's a selling point, not a footnote.
   // When the price is shown as the top-right circle (priceBadge) it is NOT
@@ -1222,7 +1255,7 @@ export async function renderEventPoster({
         ctx,
         d2.toUpperCase().replace(/\s*\n\s*/g, "\n"),
         x1 - x0,
-        Math.round(SB * 0.12),
+        Math.round(SB * 0.12 * bs),
         16,
         regionH,
       );

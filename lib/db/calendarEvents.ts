@@ -47,6 +47,24 @@ export type DbCalendarEvent = {
   tags?: string[] | null;
   /** Show the title/time/body under the poster on the calendar card. */
   show_description?: boolean | null;
+  // ── DJ Special Events (djNights.ts / djTickets.ts) — only ever set on
+  //    synthetic DJ-feed cards, so the /events calendar can show a ticketed DJ
+  //    night ONCE with a Buy-Tickets CTA. Absent on ordinary events-table rows.
+  /** Raw feed slot for this DJ night (null for a single-session night). Keeps
+   *  two-session Saturdays distinct and is what the team-hub write-back keys on. */
+  dj_slot?: string | null;
+  /** The night's own name ("BATUKE DE SICLANO"), used as the ticket event name
+   *  when provisioning — richer than the DJ handle in `title`. */
+  dj_night_name?: string | null;
+  /** The founder flagged this DJ night to sell tickets in the team-hub DJ tool. */
+  sells_tickets?: boolean;
+  /** Public Buy-Tickets URL for a ticketed DJ night — the shadow event's
+   *  /event?o=<id> page when provisioned, else the team-hub feed's ticket_url.
+   *  null/absent = not selling tickets on-site. */
+  ticket_url?: string | null;
+  /** The shadow events-platform row id backing this DJ night's tickets (when
+   *  provisioned on this site). Drives the on-site checkout link + admin state. */
+  ticket_event_id?: string | null;
   created_at: string;
   updated_at: string;
 };

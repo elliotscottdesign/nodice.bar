@@ -1,6 +1,7 @@
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { AdminCard } from "@/components/admin/AdminCard";
 import Link from "next/link";
+import { Hint } from "@/components/admin/InfoMode";
 
 export const metadata = { title: "Bingo page content — No Dice Admin" };
 
@@ -42,6 +43,7 @@ export default function BingoContentPage() {
       />
 
       <div className="space-y-6">
+        <Hint>
         <AdminCard>
           <div className="px-5 py-5">
             <p className="font-display text-lg">How to edit the copy</p>
@@ -62,14 +64,17 @@ export default function BingoContentPage() {
             </ol>
           </div>
         </AdminCard>
+        </Hint>
 
         <AdminCard>
           <div className="px-5 py-5">
             <p className="font-display text-lg">Images</p>
-            <p className="mt-2 text-sm text-cream/70">
-              Upload the header banner and the host / bingo-machine photo
-              slider under Galleries.
-            </p>
+            <Hint>
+              <p className="mt-2 text-sm text-cream/70">
+                Upload the header banner and the host / bingo-machine photo
+                slider under Galleries.
+              </p>
+            </Hint>
             <div className="mt-4 flex flex-wrap gap-2">
               <Link
                 href="/admin/content/galleries/?gallery=hero.bingo"
@@ -90,11 +95,13 @@ export default function BingoContentPage() {
         <AdminCard>
           <div className="px-5 py-5">
             <p className="font-display text-lg">On the night</p>
-            <p className="mt-2 text-sm text-cream/70">
-              The bingo <strong className="text-cream/85">controls</strong> — the
-              card maker and the live caller — live in the team hub, with the rest
-              of your event tools. The big screen the room watches stays here.
-            </p>
+            <Hint>
+              <p className="mt-2 text-sm text-cream/70">
+                The bingo <strong className="text-cream/85">controls</strong> — the
+                card maker and the live caller — live in the team hub, with the rest
+                of your event tools. The big screen the room watches stays here.
+              </p>
+            </Hint>
             <div className="mt-4 flex flex-wrap gap-2">
               <a
                 href="https://team.nodice.bar/ops?tab=bingo"
