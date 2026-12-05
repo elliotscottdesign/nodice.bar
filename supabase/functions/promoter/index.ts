@@ -356,6 +356,52 @@ async function sendWelcome(email: string, name: string | null, token: string, pa
   }
 }
 
+const HUB = "https://team.nodice.bar";
+
+// Invite a DJ promoter to watch their Early Bird Deal sales in their OWN DJ
+// portal (Ticket sales tab), CC the founder so he sees it went out and can
+// click through himself. Fired once when the deal goes live.
+async function sendDealInvite(
+  djEmail: string, djName: string | null, djToken: string,
+  eventName: string | null, eventDate: string | null,
+) {
+  if (!RESEND_API_KEY) return { sent: false, reason: "RESEND_API_KEY not configured" };
+  const link = `${HUB}/dj?t=${djToken}`;
+  const who = djName ? djName.split(" ")[0] : "there";
+  const night = eventName || "your night";
+  const when = (() => {
+    try { return new Date(`${eventDate}T00:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }); }
+    catch { return ""; }
+  })();
+  const html = `
+    <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1a1a1a">
+      <h1 style="font-family:'Bebas Neue',Arial,sans-serif;letter-spacing:.02em;font-size:30px;margin:0 0 4px">NO DICE · ${night.toUpperCase()}</h1>
+      <p style="margin:0 0 16px;color:#555">${when ? when + " · " : ""}London Fields, Hackney</p>
+      <p style="margin:0 0 14px">Hi ${who} — your Early Bird Deal is live. Watch your deal sales come in live, see who's bought and who's arrived, and grab your ticket link, all from your DJ portal.</p>
+      <p style="margin:0 0 18px"><a href="${link}" style="background:#da1b33;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700;display:inline-block">Open my portal → Ticket sales</a></p>
+      <p style="margin:0 0 6px;color:#555;font-size:13px">Your private link: <a href="${link}">${link}</a> — open the <strong>Ticket sales</strong> tab.</p>
+      <p style="margin:18px 0 0;color:#888;font-size:12px">No Dice, Arch 407, Mentmore Terrace, London Fields, E8 3PH</p>
+    </div>`;
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        from: `No Dice <${FROM_EMAIL}>`,
+        reply_to: FROM_EMAIL,
+        to: [djEmail],
+        cc: ["elliot@nodice.bar"],
+        subject: `Watch your ${night} deal sales live`,
+        html,
+      }),
+    });
+    if (!res.ok) return { sent: false, reason: `Resend ${res.status}` };
+    return { sent: true };
+  } catch (e) {
+    return { sent: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "POST only" }, { status: 405 });
@@ -473,6 +519,44 @@ Deno.serve(async (req) => {
       // get buyer name/email/phone + redeemed status for each deal.
       const events = await promoterPayload(email, true);
       return json({ events });
+    }
+
+    // ── DJ DEAL: email the promoter their DJ-portal link + CC the founder ────
+    // Fired once (by the deal-publish step) when an Early Bird Deal goes live.
+    // Authed by an admin session OR the shared SEND_SECRET (server-to-server).
+    // Idempotent per (event, promoter) via event_promoters.deal_invite_sent_at.
+    if (action === "dealInvite") {
+      const who = await adminEmail(body.accessToken);
+      const bySecret = !!SEND_SECRET && body.secret === SEND_SECRET;
+      if (!who && !bySecret) return json({ error: "Not authorised." }, { status: 401 });
+      const eventId = String(body.event_id ?? "");
+      if (!UUID_RE.test(eventId)) return json({ error: "Bad event id." }, { status: 400 });
+      const force = !!body.force;
+
+      const { data: ev } = await db.from("events").select("name, event_date").eq("id", eventId).maybeSingle();
+      const { data: links } = await db
+        .from("event_promoters")
+        .select("promoter_email, deal_invite_sent_at")
+        .eq("event_id", eventId);
+
+      const results: Array<Record<string, unknown>> = [];
+      for (const l of links || []) {
+        const pe = norm(l.promoter_email);
+        if (l.deal_invite_sent_at && !force) { results.push({ email: pe, skipped: "already sent" }); continue; }
+        // Find the DJ by email (case-insensitive; promoter_email is lower-cased).
+        const { data: djRows } = await db
+          .from("djs").select("token, email, dj_name, real_name").ilike("email", pe);
+        const dj = (djRows || []).find((d: any) => String(d.email || "").toLowerCase() === pe) || (djRows || [])[0];
+        if (!dj || !dj.token) { results.push({ email: pe, skipped: "no DJ profile/token" }); continue; }
+        const mail = await sendDealInvite(dj.email, dj.dj_name || dj.real_name, dj.token, ev?.name ?? null, ev?.event_date ?? null);
+        if (mail.sent) {
+          await db.from("event_promoters")
+            .update({ deal_invite_sent_at: new Date().toISOString() })
+            .eq("event_id", eventId).eq("promoter_email", l.promoter_email);
+        }
+        results.push({ email: pe, sent: mail.sent, error: mail.sent ? null : mail.reason });
+      }
+      return json({ ok: true, results });
     }
 
     // ── ADMIN: assign/update a promoter on an event (from the events builder)─
