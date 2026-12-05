@@ -156,6 +156,21 @@ function eventDestination(ev: DbCalendarEvent): string {
 // id rides on the DJ card as `ticket_event_id`, so dropping the matching
 // calendar row needs no extra query. (A DJ night the founder flagged but never
 // finished setting up has no shadow → nothing to suppress.)
+//
+// PARTY-DAY CONSOLIDATION (founder, 5 Dec 2026). A named, ticketed DJ party
+// (sells tickets + has a night name + is backed by a shadow events row) OWNS
+// its night: the whole day reads as ONE clean party card — the hand-made
+// poster + the £5 Early Bird drinks deal. So on that date we also suppress the
+// noise around it: any OTHER DJ-feed slot the same day (e.g. a nameless
+// afternoon warm-up) and any drink_special "FREE DJs / deal" card, which would
+// otherwise split the night into three competing posters. Tightly scoped —
+// only a genuine ticketed, named party triggers it, so ordinary multi-event
+// days are untouched. The party's own card and the night's hand-made poster
+// still win the day's lead-poster sort downstream.
+function isLeadParty(c: DbCalendarEvent): boolean {
+  return Boolean(c.sells_tickets && c.dj_night_name && c.ticket_event_id);
+}
+
 function mergeDjAndCalendar(
   cal: DbCalendarEvent[],
   dj: DbCalendarEvent[],
@@ -164,8 +179,25 @@ function mergeDjAndCalendar(
   const shadowIds = new Set(
     dj.map((c) => c.ticket_event_id).filter((x): x is string => !!x),
   );
-  const deduped = shadowIds.size ? cal.filter((e) => !shadowIds.has(e.id)) : cal;
-  return [...deduped, ...dj, ...od];
+  // Dates owned by a ticketed, named party, and that party's own card ids.
+  const partyDates = new Set(dj.filter(isLeadParty).map((c) => c.event_date));
+  const partyCardIds = new Set(dj.filter(isLeadParty).map((c) => c.id));
+
+  const deduped = cal.filter((e) => {
+    // The shadow events row is drawn by its DJ card instead.
+    if (shadowIds.has(e.id)) return false;
+    // On a party night, a same-day drinks deal is folded into the party card.
+    if (partyDates.has(e.event_date) && e.category === "drink_special") {
+      return false;
+    }
+    return true;
+  });
+  // On a party night, keep only the party's own DJ card; drop sibling slots.
+  const djKept = dj.filter(
+    (c) => !partyDates.has(c.event_date) || partyCardIds.has(c.id),
+  );
+  const odKept = od.filter((c) => !partyDates.has(c.event_date));
+  return [...deduped, ...djKept, ...odKept];
 }
 
 // When a single day has MULTIPLE events, pick which one leads the calendar
