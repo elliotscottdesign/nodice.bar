@@ -252,10 +252,11 @@ export async function loadDjNightsInRange(
       const ticketUrl = shadowId
         ? `/event?o=${shadowId}`
         : (typeof n.ticket_url === "string" && n.ticket_url.trim()) || null;
-      // Poster single-source: when a ticketed night has a shadow events row with
-      // a HAND-MADE poster, that poster wins over the auto-generated feed image
-      // — the founder's nicer artwork is what customers should see (founder,
-      // 5 Dec 2026). Falls back to the feed image when there's no shadow poster.
+      // Poster single-source (founder, Dec 2026): the team-hub DJ Sessions
+      // builder is the ONE place a night's poster is edited, so the hub's
+      // finished image (feed `image` = dj_slots.event_image_url) is what
+      // everything mirrors. We fall back to a hand-made shadow events-row poster
+      // only when the hub has no image for the night, so a night is never blank.
       const shadowPoster =
         shadow && typeof shadow.poster === "string" && shadow.poster.trim()
           ? shadow.poster
@@ -268,7 +269,7 @@ export async function loadDjNightsInRange(
         // shows the DJ handle; otherwise the generic public label.
         title: n.night_name || n.dj || DJ_PUBLIC.singular,
         body: bodyParts.join(" — ") || fallback,
-        image_url: shadowPoster || n.image || "",
+        image_url: n.image || shadowPoster || "",
         // Tapping a DJ card opens that DJ's Instagram. The feed already
         // carries the handle for nearly every night; before this it was
         // thrown away, so every DJ card on /events was a dead, non-clickable

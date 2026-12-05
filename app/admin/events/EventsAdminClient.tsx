@@ -488,6 +488,19 @@ export default function EventsAdminClient() {
     return m;
   }, [ticketTypes]);
 
+  // The team-hub DJ Sessions poster for each night, keyed by its dj_night_key
+  // (= the synthetic DJ-feed id dj-<date>-<slot>). The hub is the ONE place a
+  // DJ night's poster is edited, so for any shadow event carrying a
+  // dj_night_key the editor shows THIS image (read-only) instead of letting
+  // someone build a second poster here. image_url is the hub's finished image.
+  const djImageByKey = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of djCards) {
+      if (c.id && c.image_url) m.set(c.id, c.image_url);
+    }
+    return m;
+  }, [djCards]);
+
   // Search-filtered + sorted list driving both views. Sort is stable
   // (events with no ticket data tie-break by name) so the order
   // doesn't shuffle on every refresh.
@@ -1640,6 +1653,7 @@ export default function EventsAdminClient() {
         <EditEventModal
           event={events.find((e) => e.id === editingEventId)!}
           tickets={ticketsByEvent.get(editingEventId) ?? []}
+          hubPosterByKey={djImageByKey}
           onClose={() => setEditingEventId(null)}
           onSaved={async () => {
             setEditingEventId(null);
@@ -1672,17 +1686,28 @@ export default function EventsAdminClient() {
 function EditEventModal({
   event,
   tickets,
+  hubPosterByKey,
   onClose,
   onSaved,
   onRefresh,
 }: {
   event: DbEvent;
   tickets: DbTicketType[];
+  /** Hub DJ Sessions poster per dj_night_key — set for DJ shadow rows. */
+  hubPosterByKey?: Map<string, string>;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
   /** Reload the lists behind the modal without closing it. */
   onRefresh?: () => void | Promise<void>;
 }) {
+  // A DJ night's poster lives in the team-hub DJ Sessions builder (the ONE
+  // place it's edited). For any event carrying a dj_night_key, this site is a
+  // LOCKED MIRROR: it displays the night's finished hub poster and hides its
+  // own poster editor, so nobody makes a competing second poster here.
+  const posterLocked = Boolean(event.dj_night_key);
+  const hubPosterUrl = event.dj_night_key
+    ? hubPosterByKey?.get(event.dj_night_key) || event.poster_url || ""
+    : "";
   // ---- Event fields ----
   const [name, setName] = useState(event.name);
   const [description, setDescription] = useState(event.description ?? "");
@@ -1868,7 +1893,10 @@ function EditEventModal({
           (event.ticket_price != null ? String(event.ticket_price) : "");
       let nextPosterUrl = posterUrl;
       let nextFlyerUrl = flyerPosterUrl;
-      if (posterUrl && posterVisibleChanged) {
+      // A hub-owned DJ poster is never regenerated here — the team-hub builder
+      // owns the artwork, so renaming/re-dating the shadow row must not redraw
+      // a competing poster. Leave poster_url exactly as it is.
+      if (!posterLocked && posterUrl && posterVisibleChanged) {
         if (recipeIsRebuildable(posterRecipe, isDealEvt)) {
           try {
             const rebuilt = await rebuildPosterFromRecipe(
@@ -2271,6 +2299,10 @@ function EditEventModal({
             </Hint>
           </ModalField>
 
+          {posterLocked ? (
+            <LockedDjPoster hubPosterUrl={hubPosterUrl} />
+          ) : (
+          <>
           {/* Poster artwork — parity with the create form so the
               founder can attach or swap the image without deleting
               and re-creating the event. */}
@@ -2403,6 +2435,8 @@ function EditEventModal({
               await onRefresh?.();
             }}
           />
+          </>
+          )}
 
           {/* Downloads live OUTSIDE the poster maker (founder rule, 26 Oct):
               they work on the poster that's already on the event, so opening an
@@ -2413,9 +2447,9 @@ function EditEventModal({
               date={eventDate}
               start={startTime}
               end={endTime}
-              posterUrl={posterUrl || null}
-              flyerPosterUrl={flyerPosterUrl || null}
-              recipe={posterRecipe}
+              posterUrl={(posterLocked ? hubPosterUrl : posterUrl) || null}
+              flyerPosterUrl={posterLocked ? null : flyerPosterUrl || null}
+              recipe={posterLocked ? null : posterRecipe}
               isDeal={isDealEvent(event.category, subcategory)}
             />
           </ModalField>
@@ -2731,6 +2765,52 @@ function EditEventModal({
       )}
     </div>,
     document.body,
+  );
+}
+
+// =============================================================
+// LockedDjPoster — read-only mirror of a DJ night's hub poster
+// =============================================================
+// A DJ night's poster is edited in ONE place: the team-hub DJ Sessions
+// builder. Any event carrying a dj_night_key is a locked mirror here — it
+// shows the night's finished hub image and offers no poster editor, so nobody
+// can make a competing second poster on this site (founder, Dec 2026).
+function LockedDjPoster({ hubPosterUrl }: { hubPosterUrl: string }) {
+  return (
+    <ModalField label="Poster artwork">
+      <div className="rounded-xl border border-plonkTeal/30 bg-plonkTeal/5 p-4">
+        <div className="flex items-start gap-3">
+          <div className="h-28 w-[5.5rem] shrink-0 overflow-hidden rounded-lg border border-cream/10 bg-ink">
+            {hubPosterUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={hubPosterUrl}
+                alt="DJ Sessions poster"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-center text-[9px] uppercase tracking-widest text-cream/40">
+                Set in
+                <br />
+                DJ Sessions
+              </div>
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-plonkTeal">
+              🔒 Poster set in DJ Sessions (team hub)
+            </p>
+            <p className="mt-1.5 text-xs leading-snug text-cream/80">
+              This is a DJ night — its poster is edited in the{" "}
+              <strong>DJ Sessions</strong> builder in the team hub, and this
+              page just mirrors it. To change the artwork, edit the night there;
+              it updates everywhere automatically. You can still download the
+              current poster below.
+            </p>
+          </div>
+        </div>
+      </div>
+    </ModalField>
   );
 }
 
