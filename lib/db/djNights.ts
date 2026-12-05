@@ -160,25 +160,38 @@ async function loadCategoryOverrides(
 // Shadow ticket events for a set of DJ-night keys. A "shadow" is an
 // events-platform row (events.dj_night_key = the night's synthetic id) that
 // carries the ticket tiers + promoter + /event?o=<id> checkout page for a
-// ticketed DJ night. Returns a map key → shadow event id so the DJ card can
-// gain a Buy-Tickets CTA and the calendar can suppress the shadow (the DJ card
-// draws instead). Scoped to the keys, and NEVER throws — a missing
-// `dj_night_key` column (pre-migration) or any error yields {}, so the calendar
-// just shows no Buy-Tickets button. Mirrors loadDjShadowEventsByKeys in
-// lib/db/djTickets.ts (kept local here to avoid an import cycle).
-async function loadShadowTicketEventIds(
+// ticketed DJ night. Returns a map key → { id, poster, name } so the DJ card can
+// gain a Buy-Tickets CTA, draw the night's HAND-MADE poster, and the calendar
+// can suppress the shadow (the DJ card draws instead). Scoped to the keys, and
+// NEVER throws — a missing `dj_night_key` column (pre-migration) or any error
+// yields {}, so the calendar just shows no Buy-Tickets button and falls back to
+// the feed image. Mirrors loadDjShadowEventsByKeys in lib/db/djTickets.ts (kept
+// local here to avoid an import cycle).
+type ShadowEvent = { id: string; poster: string | null; name: string | null };
+async function loadShadowTicketEvents(
   keys: string[],
-): Promise<Record<string, string>> {
+): Promise<Record<string, ShadowEvent>> {
   if (!keys.length) return {};
   try {
     const { data, error } = await supabase()
       .from("events")
-      .select("id, dj_night_key")
+      .select("id, dj_night_key, poster_url, name")
       .in("dj_night_key", keys);
     if (error || !Array.isArray(data)) return {};
-    const map: Record<string, string> = {};
-    for (const r of data as { id: string; dj_night_key: string | null }[]) {
-      if (r.dj_night_key && r.id) map[r.dj_night_key] = r.id;
+    const map: Record<string, ShadowEvent> = {};
+    for (const r of data as {
+      id: string;
+      dj_night_key: string | null;
+      poster_url: string | null;
+      name: string | null;
+    }[]) {
+      if (r.dj_night_key && r.id) {
+        map[r.dj_night_key] = {
+          id: r.id,
+          poster: r.poster_url ?? null,
+          name: r.name ?? null,
+        };
+      }
     }
     return map;
   } catch {
@@ -214,10 +227,11 @@ export async function loadDjNightsInRange(
   if (inRange.length === 0) return [];
 
   const keys = inRange.map((n) => djEventKey(n.date as string, n.slot));
-  // Overrides (public category) + ticket shadows (Buy-Tickets) in parallel.
-  const [overrides, shadowIds] = await Promise.all([
+  // Overrides (public category) + ticket shadows (Buy-Tickets + hand-made
+  // poster) in parallel.
+  const [overrides, shadows] = await Promise.all([
     loadCategoryOverrides(keys),
-    loadShadowTicketEventIds(keys),
+    loadShadowTicketEvents(keys),
   ]);
 
   return inRange.map((n) => {
@@ -233,17 +247,28 @@ export async function loadDjNightsInRange(
       // team-hub feed's own ticket_url keeps a night sellable even if the shadow
       // read was blocked (e.g. pre-migration). sells_tickets is the founder's
       // intent flag; a working Buy-Tickets button needs an actual destination.
-      const shadowId = shadowIds[key] || null;
+      const shadow = shadows[key] || null;
+      const shadowId = shadow?.id || null;
       const ticketUrl = shadowId
         ? `/event?o=${shadowId}`
         : (typeof n.ticket_url === "string" && n.ticket_url.trim()) || null;
+      // Poster single-source: when a ticketed night has a shadow events row with
+      // a HAND-MADE poster, that poster wins over the auto-generated feed image
+      // — the founder's nicer artwork is what customers should see (founder,
+      // 5 Dec 2026). Falls back to the feed image when there's no shadow poster.
+      const shadowPoster =
+        shadow && typeof shadow.poster === "string" && shadow.poster.trim()
+          ? shadow.poster
+          : null;
       return {
         id: key,
         event_date: n.date as string,
         start_time: n.start || null,
-        title: n.dj || DJ_PUBLIC.singular,
+        // A named party (e.g. "BATUKE DE SICLANO") shows its name; a plain set
+        // shows the DJ handle; otherwise the generic public label.
+        title: n.night_name || n.dj || DJ_PUBLIC.singular,
         body: bodyParts.join(" — ") || fallback,
-        image_url: n.image || "",
+        image_url: shadowPoster || n.image || "",
         // Tapping a DJ card opens that DJ's Instagram. The feed already
         // carries the handle for nearly every night; before this it was
         // thrown away, so every DJ card on /events was a dead, non-clickable
