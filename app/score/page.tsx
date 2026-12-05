@@ -963,7 +963,7 @@ function Head({
           marginTop: 1,
         }}
       >
-        Scorecard clears after 10 minutes of no use
+        Your board · clears a few hours after the last score
       </div>
       <div
         style={{
