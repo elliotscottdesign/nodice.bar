@@ -166,9 +166,15 @@ async function adminEmail(accessToken: unknown): Promise<string | null> {
 }
 
 // ── live sales for one event (union of both entry tables) ───────────────────
-type Buyer = { name: string; qty: number; amountPence: number | null; status: string; at: string };
+type Buyer = {
+  name: string; qty: number; amountPence: number | null; status: string; at: string;
+  redeemed: boolean; redeemedAt: string | null; email?: string; phone?: string;
+};
 
-async function eventDashboard(eventId: string) {
+// withContact=true adds buyer email/phone — used only by the DJ portal (djSales),
+// where the DJ runs the night's guest list; the public /promoter portal never
+// gets buyer PII.
+async function eventDashboard(eventId: string, withContact = false) {
   const { data: ev } = await db
     .from("events")
     .select("id, name, description, event_date, start_time, end_time, poster_url, category, subcategory, max_attendees, registration_open, bookable, requires_ticket, external_link")
@@ -197,7 +203,7 @@ async function eventDashboard(eventId: string) {
   // Events-platform entries (on-site /event?o= checkout).
   const { data: ee } = await db
     .from("event_entries")
-    .select("attendee_name, team_name, quantity, amount_paid_pence, status, created_at, paid_at")
+    .select("attendee_name, attendee_email, attendee_phone, team_name, quantity, amount_paid_pence, status, created_at, paid_at, redeemed, redeemed_at")
     .eq("event_id", eventId);
   for (const r of ee || []) {
     buyers.push({
@@ -206,6 +212,10 @@ async function eventDashboard(eventId: string) {
       amountPence: r.amount_paid_pence ?? null,
       status: r.status,
       at: r.paid_at || r.created_at,
+      redeemed: !!r.redeemed,
+      redeemedAt: r.redeemed_at ?? null,
+      email: r.attendee_email || "",
+      phone: r.attendee_phone || "",
     });
   }
 
@@ -222,6 +232,8 @@ async function eventDashboard(eventId: string) {
       amountPence: pricePence != null ? pricePence * qty : null,
       status: r.status,
       at: r.paid_at || r.created_at,
+      redeemed: false,
+      redeemedAt: null,
     });
   }
 
@@ -231,6 +243,9 @@ async function eventDashboard(eventId: string) {
   const isPending = (s: string) => s === "pending_payment" || s === "pending";
   const soldTickets = buyers.filter((b) => isPaid(b.status)).reduce((n, b) => n + b.qty, 0);
   const pendingTickets = buyers.filter((b) => isPending(b.status)).reduce((n, b) => n + b.qty, 0);
+  // Redeemed = coupons actually used at the bar (the till flips event_entries.redeemed).
+  // Only paid, redeemed entries count — the DJ's fee is credited per redeemed deal.
+  const redeemedTickets = buyers.filter((b) => isPaid(b.status) && b.redeemed).reduce((n, b) => n + b.qty, 0);
   const revenuePence = buyers
     .filter((b) => isPaid(b.status))
     .reduce((n, b) => n + (b.amountPence ?? (pricePence != null ? pricePence * b.qty : 0)), 0);
@@ -260,10 +275,15 @@ async function eventDashboard(eventId: string) {
     pricePence,
     soldTickets,
     pendingTickets,
+    redeemedTickets,
     revenuePence,
-    // Only name / qty / time / status reach the promoter — buyer email & phone
-    // are customer PII and stay with the venue.
-    buyers: buyers.map((b) => ({ name: b.name, qty: b.qty, status: b.status, at: b.at })),
+    // Name / qty / time / status / redeemed reach every promoter; buyer email &
+    // phone are added only for the DJ portal (withContact) to run the guest list.
+    buyers: buyers.map((b) => ({
+      name: b.name, qty: b.qty, status: b.status, at: b.at,
+      redeemed: b.redeemed, redeemedAt: b.redeemedAt,
+      ...(withContact ? { email: b.email || "", phone: b.phone || "" } : {}),
+    })),
     notes: (notes || []).map((n) => ({
       id: n.id,
       author: n.author,
@@ -275,7 +295,7 @@ async function eventDashboard(eventId: string) {
 }
 
 // The full payload a logged-in promoter sees: their profile + every event.
-async function promoterPayload(email: string) {
+async function promoterPayload(email: string, withContact = false) {
   const { data: links } = await db
     .from("event_promoters")
     .select("event_id")
@@ -283,7 +303,7 @@ async function promoterPayload(email: string) {
   const ids = (links || []).map((l) => l.event_id);
   const events = [];
   for (const id of ids) {
-    const d = await eventDashboard(id);
+    const d = await eventDashboard(id, withContact);
     if (d) events.push(d);
   }
   // Soonest upcoming first; past events sink to the bottom.
@@ -449,7 +469,9 @@ Deno.serve(async (req) => {
       if (!dj) return json({ error: "Unknown DJ token" }, { status: 401 });
       const email = norm(dj.email);
       if (!email) return json({ events: [] }); // DJ has no email on file yet
-      const events = await promoterPayload(email);
+      // withContact: the DJ runs their own-ticket night's guest list, so they
+      // get buyer name/email/phone + redeemed status for each deal.
+      const events = await promoterPayload(email, true);
       return json({ events });
     }
 

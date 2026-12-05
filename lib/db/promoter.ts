@@ -18,6 +18,11 @@ export type PromoterBuyer = {
   qty: number;
   status: string;
   at: string;
+  redeemed?: boolean;
+  redeemedAt?: string | null;
+  // Present only on the DJ portal (djSales), never the public promoter portal.
+  email?: string;
+  phone?: string;
 };
 export type PromoterNote = {
   id: string;
@@ -44,6 +49,7 @@ export type PromoterEvent = {
   pricePence: number | null;
   soldTickets: number;
   pendingTickets: number;
+  redeemedTickets: number;
   revenuePence: number;
   buyers: PromoterBuyer[];
   notes: PromoterNote[];
