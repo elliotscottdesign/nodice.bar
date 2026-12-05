@@ -24,6 +24,7 @@ import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
 import PayStatusChip from "@/components/admin/PayStatusChip";
 import EnquiryLink from "@/components/admin/EnquiryLink";
+import ArrivedHeadcount from "@/components/admin/ArrivedHeadcount";
 import Notice from "@/components/Notice";
 
 const STRIPE_PAYMENT_URL = (pi: string) =>
@@ -781,6 +782,20 @@ export default function BarReservationsClient({
                   </div>
                 )}
               </div>
+
+              {/* Arrived headcount — on the night, how many of the party
+                  actually turned up. Open all evening, locked at end of night
+                  (manager's discretion). Hidden for cancelled bookings. */}
+              {r.status !== "cancelled" && (
+                <div className="mt-4 rounded-xl border border-cream/10 bg-ink/30 p-3">
+                  <ArrivedHeadcount
+                    reservationId={r.id}
+                    partySize={r.party_size}
+                    initialCount={r.arrived_count ?? null}
+                    initialLockedAt={r.arrived_locked_at ?? null}
+                  />
+                </div>
+              )}
 
               {/* Secondary action row — Edit + Refund. Shown beneath the
                   contact panel so the primary Confirm/Cancel actions

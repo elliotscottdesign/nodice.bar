@@ -62,6 +62,14 @@ export type DbBarReservation = {
    *  rendered artwork + the recipe it was built from, kept on the booking. */
   poster_url: string | null;
   poster_recipe: Record<string, unknown> | null;
+  /** Manager's running count of how many of the party actually turned up on
+   *  the night. null = not recorded yet. Editable while arrived_locked_at is
+   *  null; frozen once locked at end of night. Separate from arrived_at (the
+   *  "group is here" tick). */
+  arrived_count: number | null;
+  /** When the manager locked the final arrived headcount (end of night).
+   *  null = still open to edit. */
+  arrived_locked_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -175,6 +183,52 @@ export async function updateBarReservation(
       phone: fields.phone.trim() || null,
       notes: fields.notes.trim() || null,
     })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+// ─── Arrived headcount (on the night) ────────────────────────────
+// How many of the party actually turned up — the manager's running count,
+// open throughout the evening and locked at end of night (manager's
+// discretion whether the group honoured the booking). Minimal updates, no
+// select-back; the caller keeps its own optimistic state or reloads.
+
+// Set / clear the running arrived count. Pass null to clear it back to
+// "not recorded". Refuses silently to write while locked is the caller's job
+// (the UI hides editing once locked); this is the raw write.
+export async function setArrivedCount(
+  id: string,
+  count: number | null,
+): Promise<void> {
+  const value =
+    count == null || !Number.isFinite(count)
+      ? null
+      : Math.max(0, Math.min(1000, Math.round(count)));
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ arrived_count: value })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+// Lock the final headcount at end of night. Idempotent-ish: stamps now() if
+// not already locked.
+export async function lockArrivedCount(id: string): Promise<string> {
+  const now = new Date().toISOString();
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ arrived_locked_at: now })
+    .eq("id", id)
+    .is("arrived_locked_at", null);
+  if (error) throw error;
+  return now;
+}
+
+// Manager override — re-open a locked headcount so it can be edited again.
+export async function reopenArrivedCount(id: string): Promise<void> {
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ arrived_locked_at: null })
     .eq("id", id);
   if (error) throw error;
 }
