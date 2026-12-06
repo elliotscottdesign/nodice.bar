@@ -82,6 +82,46 @@ type State = {
   mode: "me" | "table";
   started: boolean;
   players: Player[];
+  // 🎲 the phone's own dice for whoever's go it is (founder, 6 Dec 2026)
+  dice?: Dice | null;
+};
+
+type Dice = { v: number[]; held: boolean[]; rolls: number };
+const MAX_ROLLS = 3;
+const d6 = () => {
+  try {
+    return (crypto.getRandomValues(new Uint32Array(1))[0] % 6) + 1;
+  } catch {
+    return Math.floor(Math.random() * 6) + 1;
+  }
+};
+
+// What a set of dice scores in each box. A second Poker Dice, once the Poker
+// Dice box is filled, can stand in for a full house or either straight.
+const diceScore = (cat: Cat, v: number[], p: Player): number => {
+  const counts = [0, 0, 0, 0, 0, 0, 0];
+  v.forEach((x) => counts[x]++);
+  const sum = v.reduce((t, x) => t + x, 0);
+  const most = Math.max(...counts);
+  const five = most === 5;
+  const joker = five && typeof p.s.pd === "number";
+  const has = (...f: number[]) => f.every((x) => counts[x] > 0);
+  switch (cat) {
+    case "ones": return counts[1];
+    case "twos": return counts[2] * 2;
+    case "threes": return counts[3] * 3;
+    case "fours": return counts[4] * 4;
+    case "fives": return counts[5] * 5;
+    case "sixes": return counts[6] * 6;
+    case "k3": return most >= 3 ? sum : 0;
+    case "k4": return most >= 4 ? sum : 0;
+    case "fh": return (counts.includes(3) && counts.includes(2)) || joker ? 25 : 0;
+    case "ss": return has(1, 2, 3, 4) || has(2, 3, 4, 5) || has(3, 4, 5, 6) || joker ? 30 : 0;
+    case "ls": return has(1, 2, 3, 4, 5) || has(2, 3, 4, 5, 6) || joker ? 40 : 0;
+    case "pd": return five ? 50 : 0;
+    case "ch": return sum;
+    default: return 0;
+  }
 };
 
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -108,6 +148,7 @@ export default function PokerDicePage() {
   const [rules, setRules] = useState(false);
   const [armed, setArmed] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null); // the name box just added
+  const [spin, setSpin] = useState<number[] | null>(null); // dice tumbling mid-roll
 
   // This phone's card, loaded after mount (the page is pre-rendered).
   useEffect(() => {
@@ -383,6 +424,48 @@ export default function PokerDicePage() {
   const setExtra = (pid: string, n: number) =>
     save({ ...st, players: players.map((p) => (p.id === pid ? { ...p, extra: Math.max(0, Math.min(9, n)) } : p)) });
 
+  // ── 🎲 the dice ──────────────────────────────────────────────────────
+  const dice = !over && st.dice && st.dice.rolls > 0 ? st.dice : null;
+  const roll = () => {
+    if (over || spin) return;
+    const cur: Dice = dice || { v: [1, 2, 3, 4, 5], held: [false, false, false, false, false], rolls: 0 };
+    if (cur.rolls >= MAX_ROLLS || cur.held.every(Boolean)) return;
+    const final = cur.v.map((x, i) => (cur.held[i] ? x : d6()));
+    // a short tumble, then the dice land
+    let n = 0;
+    const tick = () => {
+      n++;
+      if (n < 8) {
+        setSpin(cur.v.map((x, i) => (cur.held[i] ? x : d6())));
+        setTimeout(tick, 55);
+      } else {
+        setSpin(null);
+        save({ ...st, dice: { v: final, held: cur.held, rolls: cur.rolls + 1 } });
+      }
+    };
+    tick();
+  };
+  const toggleHold = (i: number) => {
+    if (!dice || spin || dice.rolls >= MAX_ROLLS) return;
+    save({ ...st, dice: { ...dice, held: dice.held.map((h, j) => (j === i ? !h : h)) } });
+  };
+  // the rolled dice go into a box: its score goes in, an extra Poker Dice
+  // after a 50 adds its 100, the dice clear and play passes on
+  const scoreDice = (pid: string, cat: Cat) => {
+    if (!dice) return;
+    save({
+      ...st,
+      dice: null,
+      players: players.map((p) => {
+        if (p.id !== pid) return p;
+        const v = diceScore(cat, dice.v, p);
+        const five = dice.v.every((x) => x === dice.v[0]);
+        const bonusPD = five && p.s.pd === 50 && cat !== "pd" ? 1 : 0;
+        return { ...p, s: { ...p.s, [cat]: v }, extra: p.extra + bonusPD };
+      }),
+    });
+  };
+
   const solo = players.length === 1;
   const cols = `minmax(${players.length > 4 ? 92 : 104}px, ${solo ? "1.5fr" : "1.25fr"}) repeat(${players.length}, minmax(0, 1fr))`;
   const cellBase: React.CSSProperties = {
@@ -422,6 +505,33 @@ export default function PokerDicePage() {
     const v = p.s[r.id];
     const has = typeof v === "number";
     const isNext = next?.id === p.id;
+    // dice rolled for this player: the empty box shows what it would score
+    const preview = dice && isNext && !has ? diceScore(r.id, dice.v, p) : null;
+    if (preview !== null) {
+      return (
+        <button
+          key={p.id + r.id}
+          onClick={() => scoreDice(p.id, r.id)}
+          aria-label={`Score ${preview} in ${r.name} for ${p.name}`}
+          style={{
+            ...cellBase,
+            cursor: "pointer",
+            border: "none",
+            borderBottom: `1px solid ${C.lineDim}`,
+            borderLeft: `1px solid ${C.lineDim}`,
+            background: preview ? "rgba(244,197,66,.18)" : "rgba(244,197,66,.06)",
+            boxShadow: `inset 0 0 0 1px ${preview ? "rgba(244,197,66,.55)" : "rgba(244,197,66,.2)"}`,
+            color: preview ? C.gold : "rgba(244,197,66,.45)",
+            fontFamily: BODY,
+            fontWeight: 800,
+            fontSize: 17,
+            padding: 0,
+          }}
+        >
+          {preview}
+        </button>
+      );
+    }
     return (
       <button
         key={p.id + r.id}
@@ -522,6 +632,17 @@ export default function PokerDicePage() {
           </div>
         )}
       </div>
+
+      {/* 🎲 the dice — roll, tap to hold, roll again (3 rolls), then tap a box */}
+      {!over && next && (
+        <DiceTray
+          who={solo ? "" : next.name}
+          dice={dice}
+          spin={spin}
+          onRoll={roll}
+          onHold={toggleHold}
+        />
+      )}
 
       {/* the card */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", borderRadius: 12, border: `1px solid ${C.line}`, background: C.card }}>
@@ -665,7 +786,7 @@ export default function PokerDicePage() {
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
         {over && (
           <button
-            onClick={() => save({ ...st, players: players.map((p) => ({ ...p, s: {}, extra: 0 })) })}
+            onClick={() => save({ ...st, dice: null, players: players.map((p) => ({ ...p, s: {}, extra: 0 })) })}
             style={{
               flex: 2,
               padding: "13px",
@@ -973,6 +1094,10 @@ function Rules({ onClose }: { onClose: () => void }) {
           <li>Nothing fits? Put a 0 in any box — you have to fill one every turn.</li>
           <li>13 turns fill the card. Highest grand total wins.</li>
         </ol>
+        <div style={{ fontSize: 13.5, color: C.text, lineHeight: 1.5, marginBottom: 10, padding: "8px 10px", borderRadius: 10, background: "rgba(244,197,66,.08)", border: "1px solid rgba(244,197,66,.3)" }}>
+          🎲 <b>No dice?</b> Tap ROLL. Tap any die to hold it, roll the rest — three rolls a turn. Your empty boxes light up gold
+          with what they’d score: tap one and it goes in, then it’s the next player’s go.
+        </div>
         <div style={{ fontFamily: DISPLAY, fontSize: 20, color: C.green, letterSpacing: ".04em", marginTop: 6 }}>UPPER</div>
         {line("Aces → Sixes", "Add up only the dice showing that number")}
         {line("Bonus", "Upper boxes add up to 63 or more: +35")}
@@ -984,7 +1109,7 @@ function Rules({ onClose }: { onClose: () => void }) {
         {line("Large straight", "A run of 5: 40")}
         {line("Poker Dice", "All 5 the same: 50")}
         {line("Chance", "Anything — add up all 5")}
-        {line("Poker Dice bonus", "Each extra Poker Dice after a 50: +100")}
+        {line("Poker Dice bonus", "Each extra Poker Dice after a 50: +100 — and it can count as a full house or straight")}
         <div style={{ fontSize: 13, color: C.dim, marginTop: 12, lineHeight: 1.45 }}>
           Your card lives on this phone only — nobody else can see it or wipe it. Tap any box to fix a mistake.
         </div>
@@ -1020,14 +1145,130 @@ const PIPS: Record<number, [number, number][]> = {
   5: [[26, 26], [74, 26], [50, 50], [26, 74], [74, 74]],
   6: [[29, 24], [71, 24], [29, 50], [71, 50], [29, 76], [71, 76]],
 };
-function Die({ n, size = 18 }: { n: number; size?: number }) {
+function Die({ n, size = 18, fill = false }: { n: number; size?: number; fill?: boolean }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" style={{ flexShrink: 0 }} aria-hidden>
+    <svg
+      width={fill ? "100%" : size}
+      height={fill ? "100%" : size}
+      viewBox="0 0 100 100"
+      style={{ flexShrink: 0, display: "block" }}
+      aria-hidden
+    >
       <rect x="4" y="4" width="92" height="92" rx="20" fill="#fff" />
       {(PIPS[n] || []).map(([x, y], i) => (
         <circle key={i} cx={x} cy={y} r="10" fill="#07130E" />
       ))}
     </svg>
+  );
+}
+
+// ── the dice tray ────────────────────────────────────────────────────────
+function DiceTray({
+  who,
+  dice,
+  spin,
+  onRoll,
+  onHold,
+}: {
+  who: string;
+  dice: Dice | null;
+  spin: number[] | null;
+  onRoll: () => void;
+  onHold: (i: number) => void;
+}) {
+  const rolls = dice?.rolls ?? 0;
+  const left = MAX_ROLLS - rolls;
+  const shown = spin || dice?.v || null;
+  const allHeld = !!dice && dice.held.every(Boolean);
+  const canRoll = !spin && left > 0 && !allHeld;
+  const label = !dice
+    ? `🎲 ROLL${who ? ` · ${possessive(who).toUpperCase()} GO` : ""}`
+    : left > 0
+      ? `ROLL AGAIN · ${left} LEFT`
+      : "PICK A BOX";
+  return (
+    <div style={{ padding: "8px 10px", borderRadius: 12, background: C.card, border: `1px solid ${C.line}`, marginBottom: 8 }}>
+      {shown && (
+        <>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 6, marginBottom: 6 }}>
+            {shown.map((n, i) => {
+              const held = !!dice?.held[i];
+              return (
+                <button
+                  key={i}
+                  onClick={() => onHold(i)}
+                  aria-label={`Die ${i + 1}: ${n}${held ? ", held" : ""}`}
+                  style={{
+                    flex: 1,
+                    maxWidth: 66,
+                    aspectRatio: "1",
+                    padding: 0,
+                    borderRadius: 12,
+                    cursor: dice && left > 0 ? "pointer" : "default",
+                    background: "transparent",
+                    border: `3px solid ${held ? C.gold : "transparent"}`,
+                    position: "relative",
+                    transform: spin && !held ? `rotate(${(n * 37) % 24 - 12}deg)` : "none",
+                    transition: "transform .05s",
+                  }}
+                >
+                  <Die n={n} size={999} fill />
+                  {held && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        left: "50%",
+                        bottom: -9,
+                        transform: "translateX(-50%)",
+                        background: C.gold,
+                        color: "#14110A",
+                        fontFamily: DISPLAY,
+                        fontSize: 12,
+                        letterSpacing: ".06em",
+                        padding: "1px 6px",
+                        borderRadius: 999,
+                      }}
+                    >
+                      HELD
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 12, color: C.dim, textAlign: "center", margin: "8px 0 6px" }}>
+            {spin
+              ? "Rolling…"
+              : left > 0
+                ? `Total ${shown.reduce((t, x) => t + x, 0)} · tap dice to hold them, then roll the rest`
+                : `Total ${shown.reduce((t, x) => t + x, 0)} · tap a gold box to score it`}
+          </div>
+        </>
+      )}
+      <button
+        onClick={onRoll}
+        disabled={!canRoll}
+        style={{
+          width: "100%",
+          padding: "11px",
+          borderRadius: 999,
+          border: "none",
+          cursor: canRoll ? "pointer" : "default",
+          background: canRoll ? C.gold : "rgba(244,197,66,.14)",
+          color: canRoll ? "#14110A" : C.gold,
+          fontFamily: DISPLAY,
+          fontSize: 22,
+          letterSpacing: ".05em",
+        }}
+      >
+        {allHeld && left > 0 ? "ALL HELD · PICK A BOX" : label}
+      </button>
+      {!dice && (
+        <div style={{ fontSize: 11.5, color: C.dim, textAlign: "center", marginTop: 5 }}>
+          Playing with real dice? Just tap a box and type the score.
+        </div>
+      )}
+    </div>
   );
 }
 
