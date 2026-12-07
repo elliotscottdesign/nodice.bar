@@ -942,6 +942,102 @@ export default function BarReservationsClient({
                 </div>
               )}
 
+              {/* Golf / token extras added to this booking (office add-on).
+                  Read-only recap so re-opening the booking shows what was
+                  added + the ONE combined pay link covering every extra. */}
+              {((r.golf_qty ?? 0) > 0 || (r.token_packs ?? 0) > 0) && (
+                <div className="mt-4 rounded-2xl border border-plonkYellow/25 bg-plonkYellow/5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-plonkYellow">
+                      Extras on this booking
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] ${
+                        r.extras_paid_at
+                          ? "bg-plonkTeal/15 text-plonkTeal"
+                          : "bg-amber-400/15 text-amber-300"
+                      }`}
+                    >
+                      {r.extras_paid_at ? "Paid" : "Unpaid"}
+                    </span>
+                  </div>
+                  <ul className="mt-2 space-y-1 text-sm text-cream/85">
+                    {(r.golf_qty ?? 0) > 0 && (
+                      <li className="flex justify-between gap-3">
+                        <span>
+                          🏌️ Golf · {r.golf_qty} ticket
+                          {r.golf_qty === 1 ? "" : "s"}
+                        </span>
+                        <span className="font-semibold">
+                          £
+                          {(
+                            ((r.golf_qty ?? 0) * (r.golf_unit_pence ?? 0)) /
+                            100
+                          ).toFixed(2)}
+                        </span>
+                      </li>
+                    )}
+                    {(r.token_packs ?? 0) > 0 && (
+                      <li className="flex justify-between gap-3">
+                        <span>
+                          🪙 Tokens · {r.token_packs} pack
+                          {r.token_packs === 1 ? "" : "s"} of 5
+                        </span>
+                        <span className="font-semibold">
+                          £
+                          {(
+                            ((r.token_packs ?? 0) * (r.token_unit_pence ?? 0)) /
+                            100
+                          ).toFixed(2)}
+                        </span>
+                      </li>
+                    )}
+                  </ul>
+                  {r.extras_total_pence != null && (
+                    <p className="mt-2 border-t border-cream/10 pt-2 text-sm text-cream/85">
+                      Total:{" "}
+                      <span className="font-bold">
+                        £{(r.extras_total_pence / 100).toFixed(2)}
+                      </span>
+                      {r.pool_addon
+                        ? " (incl. pool above — one link covers it all)"
+                        : ""}
+                    </p>
+                  )}
+                  {!r.extras_paid_at && r.extras_pay_url && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <a
+                        href={r.extras_pay_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                      >
+                        Open pay link ↗
+                      </a>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              r.extras_pay_url!,
+                            );
+                            setPoolMsg({
+                              id: r.id,
+                              text: "Pay link copied to clipboard.",
+                            });
+                          } catch {
+                            setPoolMsg({ id: r.id, text: r.extras_pay_url! });
+                          }
+                        }}
+                        className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                      >
+                        Copy link
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Add-pool-time form. */}
               {poolFormId === r.id && poolForm && (
                 <div className="mt-4 rounded-2xl border border-plonkTeal/25 bg-ink/30 p-4">

@@ -430,22 +430,29 @@ async function handlePoolAddonPaymentIntent(
   pi: Stripe.PaymentIntent,
   eventType: string,
 ): Promise<Response> {
+  // The combined extras link carries up to two targets:
+  //   reservation_id   — the kind='pool' row to flip paid (if pool was added)
+  //   extras_parent_id — the parent booking to stamp extras_paid_at on
+  //                       (if golf/tokens rode on the same link)
+  // A legacy pool-only link has only reservation_id; an extras-only link
+  // (golf/tokens, no pool) has only extras_parent_id.
   const reservationId = pi.metadata?.reservation_id;
-  if (!reservationId) {
-    return new Response("pool_addon metadata missing reservation_id", {
+  const extrasParentId = pi.metadata?.extras_parent_id;
+  if (!reservationId && !extrasParentId) {
+    return new Response("pool_addon metadata missing target ids", {
       status: 200,
     });
   }
   if (eventType !== "payment_intent.succeeded") {
     console.log(
-      `pool_addon webhook ${eventType}: reservation ${reservationId} — non-success terminal state, leaving as pending`,
+      `pool_addon webhook ${eventType}: pool=${reservationId ?? "-"} extras=${extrasParentId ?? "-"} — non-success terminal state, leaving as pending`,
     );
     return new Response("ok (non-success)", { status: 200 });
   }
 
-  let r: { id: string; status: string } | null = null;
-  {
-    const { data, error } = await db
+  // Flip the pool hold → paid (if there is one).
+  if (reservationId) {
+    const { data: r, error } = await db
       .from("bar_reservations")
       .select("id, status")
       .eq("id", reservationId)
@@ -453,31 +460,44 @@ async function handlePoolAddonPaymentIntent(
     if (error) {
       return new Response(`DB lookup error: ${error.message}`, { status: 500 });
     }
-    r = data;
-  }
-  if (!r) {
-    return new Response("pool add-on not found (will retry)", { status: 200 });
-  }
-  if (r.status === "paid" || r.status === "refunded") {
-    return new Response("already settled", { status: 200 });
+    if (!r) {
+      return new Response("pool add-on not found (will retry)", { status: 200 });
+    }
+    if (r.status !== "paid" && r.status !== "refunded") {
+      const { error: updateErr } = await db
+        .from("bar_reservations")
+        .update({
+          status: "paid",
+          paid_at: new Date().toISOString(),
+          stripe_payment_intent_id: pi.id,
+        })
+        .eq("id", r.id);
+      if (updateErr) {
+        return new Response(`DB update error: ${updateErr.message}`, {
+          status: 500,
+        });
+      }
+    }
   }
 
-  const { error: updateErr } = await db
-    .from("bar_reservations")
-    .update({
-      status: "paid",
-      paid_at: new Date().toISOString(),
-      stripe_payment_intent_id: pi.id,
-    })
-    .eq("id", r.id);
-  if (updateErr) {
-    return new Response(`DB update error: ${updateErr.message}`, {
-      status: 500,
-    });
+  // Stamp the parent booking's golf/token extras as paid (idempotent).
+  // We never flip the parent's own status here — the table booking itself
+  // may be free/unpaid; only its extras basket has been paid.
+  if (extrasParentId) {
+    const { error: extrasErr } = await db
+      .from("bar_reservations")
+      .update({ extras_paid_at: new Date().toISOString() })
+      .eq("id", extrasParentId)
+      .is("extras_paid_at", null);
+    if (extrasErr) {
+      return new Response(`extras update error: ${extrasErr.message}`, {
+        status: 500,
+      });
+    }
   }
 
   console.log(
-    `pool_addon webhook payment_intent.succeeded: reservation ${r.id} → paid (pi=${pi.id})`,
+    `pool_addon webhook payment_intent.succeeded: pool=${reservationId ?? "-"} extras=${extrasParentId ?? "-"} → paid (pi=${pi.id})`,
   );
   return new Response("ok", { status: 200 });
 }

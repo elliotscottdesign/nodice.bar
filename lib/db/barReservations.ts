@@ -58,6 +58,20 @@ export type DbBarReservation = {
   parent_reservation_id: string | null;
   /** Office pool add-on: the Stripe Payment Link the customer pays later. */
   pool_pay_url: string | null;
+  /** Booking extras (office-added golf tickets / token packs) — stored on
+   *  the booking row. Everything added (pool + golf + tokens) shares ONE
+   *  combined pay-later link (extras_pay_url) and one confirmation email.
+   *  See the pool-addon Edge Fn + migration 20261207000001. */
+  golf_qty: number | null;
+  golf_unit_pence: number | null;
+  token_packs: number | null;
+  token_unit_pence: number | null;
+  /** The ONE Stripe Payment Link covering pool + golf + tokens. */
+  extras_pay_url: string | null;
+  /** Sum of every extras line on that one link, in pence. */
+  extras_total_pence: number | null;
+  /** Stamped when the combined extras link is paid. */
+  extras_paid_at: string | null;
   /** Party invitation built for this booking (🎟 Invitation maker). The
    *  rendered artwork + the recipe it was built from, kept on the booking. */
   poster_url: string | null;
