@@ -14,7 +14,7 @@
 // Nothing is charged here — only a card is saved for later.
 // =============================================================
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createDepositLink } from "@/lib/db/deposits";
 import { fmtPounds, depositLink, DEPOSIT_RATE_PENCE } from "@/lib/deposits";
 import type { DbBarReservation } from "@/lib/db/barReservations";
@@ -45,9 +45,16 @@ const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
 
 export default function DepositControl({ r, onReload }: Props) {
   const [open, setOpen] = useState(false);
-  const [heads, setHeads] = useState<string>(
-    String(r.deposit_heads ?? r.party_size ?? 2),
-  );
+  // Headcount pre-fills from the booking (existing deposit_heads, else the
+  // party size) and stays synced to it UNTIL the office hand-edits — then the
+  // manual value sticks even if the party size later changes. Mirrors the
+  // golf/token extras boxes (founder 7 Dec 2026) so every box behaves the same.
+  const autoHeads = r.deposit_heads ?? r.party_size ?? 2;
+  const [headsTouched, setHeadsTouched] = useState(false);
+  const [heads, setHeads] = useState<string>(String(autoHeads));
+  useEffect(() => {
+    if (!headsTouched) setHeads(String(autoHeads));
+  }, [autoHeads, headsTouched]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(
@@ -141,7 +148,10 @@ export default function DepositControl({ r, onReload }: Props) {
                 max={200}
                 inputMode="numeric"
                 value={heads}
-                onChange={(e) => setHeads(e.target.value)}
+                onChange={(e) => {
+                  setHeadsTouched(true);
+                  setHeads(e.target.value);
+                }}
                 className="mt-1 w-24 rounded-lg border border-cream/15 bg-ink/40 px-3 py-2 text-base text-cream outline-none focus:border-plonkYellow"
               />
             </div>
