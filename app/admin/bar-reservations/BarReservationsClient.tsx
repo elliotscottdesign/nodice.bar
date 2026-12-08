@@ -184,6 +184,19 @@ export default function BarReservationsClient({
   const [poolMsg, setPoolMsg] = useState<{ id: string; text: string } | null>(
     null,
   );
+  // Golf-ticket + token-pack extras added to an existing booking — the office
+  // add-on that mirrors "Add pool time" but for 🏌️ golf + 🪙 tokens. One form
+  // open at a time; rates pre-fill from booking_addon_rates (fallback 700/400).
+  const [extrasFormId, setExtrasFormId] = useState<string | null>(null);
+  const [extrasForm, setExtrasForm] = useState<{
+    golfQty: string;
+    golfPrice: string; // £ per ticket, as typed
+    tokenPacks: string;
+    tokenPrice: string; // £ per pack of 5, as typed
+    email: boolean;
+  } | null>(null);
+  const [golfRatePence, setGolfRatePence] = useState(700);
+  const [tokenRatePence, setTokenRatePence] = useState(400);
   // Number fields kept as strings so the founder can clear the box
   // and type a new value — a raw number state coerces empty back to
   // the default the instant the input goes blank.
@@ -247,6 +260,18 @@ export default function BarReservationsClient({
       .eq("product_id", "pool")
       .then(({ data }) => {
         if (data) setPriceWindows(data as PriceWindow[]);
+      });
+    // Golf + token add-on unit prices (edit per-booking). Fail-open to the
+    // till rates (golf £7, token pack £4) if the config row can't be read.
+    supabase()
+      .from("booking_addon_rates")
+      .select("id,unit_pence")
+      .in("id", ["golf", "token_pack"])
+      .then(({ data }) => {
+        for (const row of (data ?? []) as { id: string; unit_pence: number }[]) {
+          if (row.id === "golf") setGolfRatePence(row.unit_pence);
+          if (row.id === "token_pack") setTokenRatePence(row.unit_pence);
+        }
       });
   }, []);
 
@@ -369,6 +394,114 @@ export default function BarReservationsClient({
       setBusyId(null);
     }
   }
+
+  // ─── Add golf tickets + tokens (office extras add-on) ───────────────
+  // Mirrors Add pool time but for 🏌️ golf + 🪙 tokens: no slot booked, just
+  // paid extras on this booking via the same pool-addon fn (one pay link).
+  function openExtrasForm(r: UnifiedReservation) {
+    if (extrasFormId === r.id) {
+      setExtrasFormId(null);
+      setExtrasForm(null);
+      return;
+    }
+    setPoolFormId(null); // only one add form open at a time
+    setPoolForm(null);
+    setExtrasForm({
+      golfQty: "",
+      golfPrice: (golfRatePence / 100).toFixed(2),
+      tokenPacks: "",
+      tokenPrice: (tokenRatePence / 100).toFixed(2),
+      email: false,
+    });
+    setExtrasFormId(r.id);
+  }
+
+  async function submitExtras(r: UnifiedReservation) {
+    if (!extrasForm) return;
+    const golfQty = Math.max(0, parseInt(extrasForm.golfQty, 10) || 0);
+    const tokenPacks = Math.max(0, parseInt(extrasForm.tokenPacks, 10) || 0);
+    if (golfQty <= 0 && tokenPacks <= 0) {
+      setErr("Add at least one golf ticket or token pack.");
+      return;
+    }
+    const golfUnit = Math.round((parseFloat(extrasForm.golfPrice) || 0) * 100);
+    const tokenUnit = Math.round((parseFloat(extrasForm.tokenPrice) || 0) * 100);
+    setBusyId(r.id);
+    setErr("");
+    setPoolMsg(null);
+    try {
+      const payload: {
+        parent_reservation_id: string;
+        golf?: { qty: number; unit_pence?: number };
+        tokens?: { packs: number; unit_pence?: number };
+      } = { parent_reservation_id: r.id };
+      if (golfQty > 0)
+        payload.golf = { qty: golfQty, ...(golfUnit > 0 ? { unit_pence: golfUnit } : {}) };
+      if (tokenPacks > 0)
+        payload.tokens = {
+          packs: tokenPacks,
+          ...(tokenUnit > 0 ? { unit_pence: tokenUnit } : {}),
+        };
+      const res = await fetch(POOL_ADDON_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      const payUrl: string | undefined = json?.pay_url;
+      let emailNote = "";
+      if (extrasForm.email && looksLikeRealEmail(r.email) && payUrl) {
+        try {
+          const em = await fetch(SEND_CONFIRMATION_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+            },
+            body: JSON.stringify({ reservation_id: r.id, include_notes: false }),
+          });
+          emailNote = em.ok
+            ? " Pay link emailed to the customer."
+            : ` (Email failed: HTTP ${em.status}.)`;
+        } catch (e) {
+          emailNote = ` (Email errored: ${describe(e, "network problem")})`;
+        }
+      } else if (extrasForm.email) {
+        emailNote = " (No email — the address looks like a placeholder.)";
+      }
+      if (payUrl) {
+        try {
+          await navigator.clipboard.writeText(payUrl);
+        } catch {
+          /* clipboard may be blocked — the link still shows on the card */
+        }
+      }
+      const added = [
+        golfQty > 0 ? `${golfQty} golf` : "",
+        tokenPacks > 0 ? `${tokenPacks} token pack${tokenPacks === 1 ? "" : "s"}` : "",
+      ]
+        .filter(Boolean)
+        .join(" + ");
+      setExtrasFormId(null);
+      setExtrasForm(null);
+      setPoolMsg({
+        id: r.id,
+        text: `Added ${added} — pay link ready${payUrl ? " (copied to clipboard)" : ""}.${emailNote}`,
+      });
+      await reload();
+    } catch (e) {
+      setErr(describe(e, "Failed to add golf / tokens"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function emailPayLink(r: UnifiedReservation) {
     setBusyId(r.id);
     setErr("");
@@ -843,6 +976,19 @@ export default function BarReservationsClient({
                       : "🎱 Add pool time"}
                   </button>
                 )}
+                {/* Add golf tickets + tokens — paid extras on this booking
+                    (one pay link, no slot booked), like Add pool time. */}
+                <button
+                  type="button"
+                  onClick={() => openExtrasForm(r)}
+                  className="rounded-full border border-plonkTeal/40 bg-plonkTeal/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/20"
+                >
+                  {extrasFormId === r.id
+                    ? "Close"
+                    : (r.golf_qty ?? 0) > 0 || (r.token_packs ?? 0) > 0
+                    ? "🏌️ Add more golf / tokens 🪙"
+                    : "🏌️ Add golf / tokens 🪙"}
+                </button>
                 {/* Invitation maker — build a branded party invitation for this
                     booking (birthday, etc.), kept on the booking. */}
                 <button
@@ -1151,6 +1297,123 @@ export default function BarReservationsClient({
                       className="rounded-full bg-plonkTeal px-4 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90 disabled:opacity-50"
                     >
                       {busyId === r.id ? "Adding…" : "Add pool + make pay link"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Add golf / tokens form — paid extras, one pay link. */}
+              {extrasFormId === r.id && extrasForm && (
+                <div className="mt-4 rounded-2xl border border-plonkTeal/25 bg-ink/30 p-4">
+                  <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-plonkTeal">
+                    Add golf tickets + tokens — a pay link goes on this booking
+                    (no second booking, no second email unless you tick it)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">🏌️ Golf tickets</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        placeholder="0"
+                        value={extrasForm.golfQty}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, golfQty: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">£ per ticket</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.50"
+                        value={extrasForm.golfPrice}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, golfPrice: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">🪙 Token packs (of 5)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        placeholder="0"
+                        value={extrasForm.tokenPacks}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, tokenPacks: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">£ per pack</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.50"
+                        value={extrasForm.tokenPrice}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, tokenPrice: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                  </div>
+                  <Hint>
+                    <p className="mt-2 text-[10px] text-cream/45">
+                      Prices pre-fill from the till rates (golf £7, tokens £4 per
+                      pack of 5) — edit to override. Leave a quantity at 0 to skip
+                      it. No slot is booked; these are paid extras on this booking.
+                    </p>
+                  </Hint>
+                  <label className="mt-3 flex items-start gap-3 text-sm text-cream/90">
+                    <input
+                      type="checkbox"
+                      checked={extrasForm.email}
+                      onChange={(e) =>
+                        setExtrasForm((f) => (f ? { ...f, email: e.target.checked } : f))
+                      }
+                      disabled={!looksLikeRealEmail(r.email)}
+                      className="mt-0.5 h-4 w-4 accent-plonkPink disabled:opacity-40"
+                    />
+                    <span className={!looksLikeRealEmail(r.email) ? "opacity-50" : undefined}>
+                      <span className="font-semibold">Email the customer the pay link now</span>
+                      {looksLikeRealEmail(r.email) ? (
+                        <span className="mt-0.5 block text-xs text-cream/60">
+                          {`Re-sends ${r.name}'s confirmation with the golf / token line + Pay button added (${r.email}).`}
+                        </span>
+                      ) : (
+                        <span className="mt-0.5 block text-xs text-cream/60">
+                          No real email on this booking — give them the link yourself.
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExtrasFormId(null);
+                        setExtrasForm(null);
+                      }}
+                      disabled={busyId === r.id}
+                      className="rounded-full border border-cream/15 px-4 py-2 text-xs font-bold uppercase tracking-wider text-cream/75 hover:bg-cream/5 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => submitExtras(r)}
+                      disabled={busyId === r.id}
+                      className="rounded-full bg-plonkTeal px-4 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90 disabled:opacity-50"
+                    >
+                      {busyId === r.id ? "Adding…" : "Add extras + make pay link"}
                     </button>
                   </div>
                 </div>
