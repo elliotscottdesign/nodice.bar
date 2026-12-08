@@ -32,21 +32,27 @@
 // (no same-day cutoff, no capacity cap, any duration). The office knows
 // what it's doing — this is a staff tool, not the customer form.
 //
-// What it does:
+// Also accepts { parent_reservation_id, recombine: true } with no new
+// items — rebuilds the one combined link from whatever is already unpaid
+// (repairs a booking split across two old links).
+//
+// What it does (the single-link rule):
 //   1. Load the parent reservation (must exist).
 //   2. If pool: work out the fee (bookable_price_windows, same rate the
 //      public pool flow uses, unless the office overrode it) and INSERT
 //      a SEPARATE pool row (kind='pool', parent_reservation_id = parent).
 //      This is what BLOCKS the pool slot. Golf + tokens do NOT block a
 //      slot — they're money-only lines stored on the parent row.
-//   3. Build ONE Stripe PAYMENT LINK whose line items are every extra the
-//      office added (pool line, golf line, tokens line). metadata.kind=
-//      'pool_addon' so stripe-webhook settles it when it's paid.
-//   4. Stamp the combined link + the golf/token recipe on the parent row
-//      (extras_pay_url / extras_total_pence / golf_* / token_*). For a
-//      pool-ONLY add (no golf/tokens — e.g. the 🎱 button on a card) it
-//      keeps the historic behaviour and stamps pool_pay_url on the pool
-//      row so the pay-reminder cron still nudges.
+//   3. SWEEP every still-UNPAID extra on the booking into ONE basket: all
+//      unpaid pool child rows + the parent's unpaid golf/tokens + whatever
+//      is being added now. Already-paid extras are never re-charged.
+//   4. Build ONE Stripe PAYMENT LINK over that whole basket and stamp it on
+//      the PARENT row (extras_pay_url + extras_pay_link_id + extras_total_
+//      pence + combined golf_*/token_* quantities). Clear pool_pay_url on
+//      every pool child so there's never a second live link. metadata routes
+//      stripe-webhook to settle the pool children AND the parent together.
+//   5. DEACTIVATE the previous combined link (by its stored id) so nobody
+//      can double-pay an old link.
 //
 // The customer gets NO second reservation email — the one combined pay
 // link is shown inside their existing booking (admin + the confirmation
@@ -201,6 +207,8 @@ Deno.serve(async (req) => {
     pool?: PoolSpec;
     golf?: { qty?: number; unit_pence?: number };
     tokens?: { packs?: number; unit_pence?: number };
+    // Rebuild the one combined link from existing unpaid extras only.
+    recombine?: boolean;
     // legacy flat pool-only shape
     reservation_date?: string;
     start_time?: string;
@@ -240,8 +248,13 @@ Deno.serve(async (req) => {
   const tokenPacks = Math.max(0, Math.floor(body.tokens?.packs ?? 0));
   const wantGolf = golfQty > 0;
   const wantTokens = tokenPacks > 0;
+  // "recombine" rebuilds the single combined link from whatever is already
+  // unpaid on the booking, without adding anything new. It powers the admin
+  // "Combine into one link" button that repairs a booking split across two
+  // old links (pool on its own link + golf/tokens on another).
+  const wantRecombine = body.recombine === true;
 
-  if (!poolSpec && !wantGolf && !wantTokens) {
+  if (!poolSpec && !wantGolf && !wantTokens && !wantRecombine) {
     return jsonResponse(
       { error: "Add at least one extra (pool, golf or tokens)" },
       { status: 400 },
@@ -283,7 +296,9 @@ Deno.serve(async (req) => {
   // booking, so only enforce the table rule when pool was requested.
   const { data: parent, error: parentErr } = await db
     .from("bar_reservations")
-    .select("id, kind, name, email, phone, party_size, reservation_date")
+    .select(
+      "id, kind, name, email, phone, party_size, reservation_date, golf_qty, golf_unit_pence, token_packs, token_unit_pence, extras_paid_at, extras_pay_url, extras_pay_link_id",
+    )
     .eq("id", parentId)
     .maybeSingle();
   if (parentErr) {
@@ -302,10 +317,9 @@ Deno.serve(async (req) => {
     );
   }
 
-  // ---------- Work out each line's amount ----------
-  const lineItems: Array<{ name: string; unit_pence: number; qty: number }> = [];
-
-  // Pool line.
+  // ---------- Price the NEW pool line (if any) ----------
+  // Golf/token unit prices are resolved below once we know the combined
+  // quantities (existing unpaid + newly added).
   let poolPence = 0;
   if (poolSpec) {
     if (typeof poolSpec.amount_pence === "number" && poolSpec.amount_pence > 0) {
@@ -323,56 +337,11 @@ Deno.serve(async (req) => {
         { status: 400 },
       );
     }
-    lineItems.push({
-      name: `Pool table — ${durationLabel(poolSpec.duration_minutes)} on ${poolSpec.reservation_date} at ${startTime.slice(0, 5)}`,
-      unit_pence: poolPence,
-      qty: 1,
-    });
   }
 
-  // Golf line — per-person tickets.
-  let golfUnit = 0;
-  if (wantGolf) {
-    golfUnit =
-      typeof body.golf?.unit_pence === "number" && body.golf.unit_pence > 0
-        ? Math.round(body.golf.unit_pence)
-        : await addonRatePence("golf", 700);
-    lineItems.push({
-      name: `Golf — ${golfQty} ticket${golfQty === 1 ? "" : "s"}`,
-      unit_pence: golfUnit,
-      qty: golfQty,
-    });
-  }
-
-  // Tokens line — packs of 5.
-  let tokenUnit = 0;
-  if (wantTokens) {
-    tokenUnit =
-      typeof body.tokens?.unit_pence === "number" && body.tokens.unit_pence > 0
-        ? Math.round(body.tokens.unit_pence)
-        : await addonRatePence("token_pack", 400);
-    lineItems.push({
-      name: `Tokens — ${tokenPacks} pack${tokenPacks === 1 ? "" : "s"} of 5`,
-      unit_pence: tokenUnit,
-      qty: tokenPacks,
-    });
-  }
-
-  const totalPence = lineItems.reduce(
-    (sum, li) => sum + li.unit_pence * li.qty,
-    0,
-  );
-  if (totalPence <= 0) {
-    return jsonResponse(
-      { error: "Nothing to charge — every extra came to £0" },
-      { status: 400 },
-    );
-  }
-
-  const hasExtras = wantGolf || wantTokens; // golf/tokens stored on the parent
-
-  // 1. INSERT the pool add-on row (if any) — this is what blocks the slot.
-  let poolRowId: string | null = null;
+  // 1. INSERT the new pool add-on row (if any) FIRST — this is what blocks
+  //    the slot, and it joins the sweep of unpaid pool children below.
+  let newPoolRowId: string | null = null;
   if (poolSpec) {
     const resourceCount = Math.max(
       1,
@@ -395,9 +364,9 @@ Deno.serve(async (req) => {
         heard_from: "Office pool add-on",
         marketing_opt_in: false,
         amount_pence: poolPence,
-        // Office-added, so it's a confirmed hold straight away — no Confirm/
-        // Cancel step needed. Payment is separate: stripe-webhook flips
-        // 'confirmed' → 'paid' when the combined link is paid.
+        // Office-added, so it's a confirmed hold straight away. Payment is
+        // separate: stripe-webhook flips 'confirmed' → 'paid' when the one
+        // combined link is paid.
         status: "confirmed",
       })
       .select("id")
@@ -412,15 +381,129 @@ Deno.serve(async (req) => {
         { status: 500 },
       );
     }
-    poolRowId = row.id;
+    newPoolRowId = row.id;
   }
 
-  // 2. ONE Stripe Payment Link covering every extra line.
-  //    metadata routes stripe-webhook:
-  //      - reservation_id      → the pool row to flip paid (if any)
-  //      - extras_parent_id    → the parent row to stamp extras_paid_at
-  //                              (only when golf/tokens are on the link)
+  // Helper to roll back a freshly-inserted pool row on any later failure, so
+  // we never leave a blocked slot with no live way to pay for it.
+  async function rollbackNewPool() {
+    if (newPoolRowId) {
+      await db.from("bar_reservations").delete().eq("id", newPoolRowId).catch(
+        () => {},
+      );
+    }
+  }
+
+  // 2. SWEEP every currently-UNPAID extra on this booking into ONE basket.
+  //    The goal: all extras (pool + golf + tokens) add up to one list and one
+  //    pay link, never split across two. We gather:
+  //      - every unpaid pool child row (incl. the one just inserted)
+  //      - the parent's golf/tokens, but only while they're still unpaid
+  //        (extras_paid_at IS NULL) — already-paid extras are never recharged
+  //      - whatever golf/tokens are being added on this call
+  const lineItems: Array<{ name: string; unit_pence: number; qty: number }> = [];
+
+  // 2a. Unpaid pool children (money still owed, slot still held).
+  const { data: poolChildrenRaw, error: poolChildErr } = await db
+    .from("bar_reservations")
+    .select("id, reservation_date, start_time, duration_minutes, amount_pence, status, pool_pay_url")
+    .eq("parent_reservation_id", parentId)
+    .eq("kind", "pool")
+    .order("created_at", { ascending: true });
+  if (poolChildErr) {
+    await rollbackNewPool();
+    return jsonResponse(
+      { error: `Could not load pool add-ons: ${poolChildErr.message}` },
+      { status: 500 },
+    );
+  }
+  const poolChildren = (poolChildrenRaw ?? []) as Array<{
+    id: string;
+    reservation_date: string;
+    start_time: string;
+    duration_minutes: number;
+    amount_pence: number | null;
+    status: string;
+    pool_pay_url: string | null;
+  }>;
+  const PAID_STATES = new Set(["paid", "refunded", "cancelled"]);
+  const unpaidPool = poolChildren.filter((c) => !PAID_STATES.has(c.status));
+  // Any legacy pool-only link URL we're about to orphan (we can't deactivate
+  // those via the API — no plink id was ever stored for them).
+  const hadLegacyPoolLink = poolChildren.some((c) => !!c.pool_pay_url);
+  for (const c of unpaidPool) {
+    lineItems.push({
+      name: `Pool table — ${durationLabel(c.duration_minutes)} on ${c.reservation_date} at ${String(c.start_time).slice(0, 5)}`,
+      unit_pence: Math.round(c.amount_pence ?? 0),
+      qty: 1,
+    });
+  }
+
+  // 2b. Golf — combine the parent's still-unpaid tickets with any added now.
+  const parentExtrasUnpaid = parent.extras_paid_at == null;
+  const existingGolfQty = parentExtrasUnpaid ? Math.max(0, parent.golf_qty ?? 0) : 0;
+  const existingTokenPacks = parentExtrasUnpaid
+    ? Math.max(0, parent.token_packs ?? 0)
+    : 0;
+
+  const combinedGolfQty = existingGolfQty + golfQty;
+  let golfUnit = 0;
+  if (combinedGolfQty > 0) {
+    golfUnit = wantGolf
+      ? (typeof body.golf?.unit_pence === "number" && body.golf.unit_pence > 0
+          ? Math.round(body.golf.unit_pence)
+          : await addonRatePence("golf", 700))
+      : (parent.golf_unit_pence && parent.golf_unit_pence > 0
+          ? parent.golf_unit_pence
+          : await addonRatePence("golf", 700));
+    lineItems.push({
+      name: `Golf — ${combinedGolfQty} ticket${combinedGolfQty === 1 ? "" : "s"}`,
+      unit_pence: golfUnit,
+      qty: combinedGolfQty,
+    });
+  }
+
+  // 2c. Tokens — same combine (packs of 5).
+  const combinedTokenPacks = existingTokenPacks + tokenPacks;
+  let tokenUnit = 0;
+  if (combinedTokenPacks > 0) {
+    tokenUnit = wantTokens
+      ? (typeof body.tokens?.unit_pence === "number" && body.tokens.unit_pence > 0
+          ? Math.round(body.tokens.unit_pence)
+          : await addonRatePence("token_pack", 400))
+      : (parent.token_unit_pence && parent.token_unit_pence > 0
+          ? parent.token_unit_pence
+          : await addonRatePence("token_pack", 400));
+    lineItems.push({
+      name: `Tokens — ${combinedTokenPacks} pack${combinedTokenPacks === 1 ? "" : "s"} of 5`,
+      unit_pence: tokenUnit,
+      qty: combinedTokenPacks,
+    });
+  }
+
+  const totalPence = lineItems.reduce(
+    (sum, li) => sum + li.unit_pence * li.qty,
+    0,
+  );
+  if (totalPence <= 0) {
+    await rollbackNewPool();
+    return jsonResponse(
+      {
+        error: wantRecombine
+          ? "Nothing unpaid left to combine on this booking."
+          : "Nothing to charge — every extra came to £0",
+      },
+      { status: 400 },
+    );
+  }
+
+  // 3. Build the ONE combined Stripe Payment Link covering every unpaid line.
+  //    metadata routes stripe-webhook to settle EVERYTHING together:
+  //      - extras_parent_id    → parent row to stamp extras_paid_at
+  //      - pool_reservation_ids→ CSV of pool child rows to flip paid
+  const unpaidPoolIds = unpaidPool.map((c) => c.id);
   let payUrl: string;
+  let newLinkId: string;
   try {
     const priceIds: Array<{ price: string; quantity: number }> = [];
     for (const li of lineItems) {
@@ -434,9 +517,9 @@ Deno.serve(async (req) => {
     const meta: Record<string, string> = {
       kind: "pool_addon",
       parent_reservation_id: parentId,
+      extras_parent_id: parentId,
     };
-    if (poolRowId) meta.reservation_id = poolRowId;
-    if (hasExtras) meta.extras_parent_id = parentId;
+    if (unpaidPoolIds.length) meta.pool_reservation_ids = unpaidPoolIds.join(",");
     const link = await stripe.paymentLinks.create({
       line_items: priceIds,
       metadata: meta,
@@ -454,12 +537,9 @@ Deno.serve(async (req) => {
     });
     if (!link.url) throw new Error("Stripe returned no link URL");
     payUrl = link.url;
+    newLinkId = link.id;
   } catch (e) {
-    // Roll back the orphan pool row so we never leave a blocked slot with
-    // no way for the customer to pay.
-    if (poolRowId) {
-      await db.from("bar_reservations").delete().eq("id", poolRowId).catch(() => {});
-    }
+    await rollbackNewPool();
     return jsonResponse(
       {
         error: `Stripe payment link failed: ${
@@ -470,56 +550,81 @@ Deno.serve(async (req) => {
     );
   }
 
-  // 3. Stamp the link where each surface expects it.
   const warnings: string[] = [];
+  const oldLinkId = parent.extras_pay_link_id ?? null;
 
-  // 3a. Pool-ONLY add (no golf/tokens) keeps the historic behaviour: the
-  //     link lives on the pool row's pool_pay_url so the pay-reminder cron
-  //     still nudges. When extras are on the link we DON'T stamp
-  //     pool_pay_url (the reminder would understate the amount) — the
-  //     combined link lives on the parent's extras_pay_url instead.
-  if (poolRowId && !hasExtras) {
-    const { error: updErr } = await db
-      .from("bar_reservations")
-      .update({ pool_pay_url: payUrl })
-      .eq("id", poolRowId);
-    if (updErr) warnings.push(`pool link not stamped: ${updErr.message}`);
+  // 4. Stamp the one combined link on the PARENT (single source of truth) and
+  //    record the combined basket. extras_paid_at is reset to null — this is a
+  //    fresh unpaid basket (if it had been paid, the already-paid items were
+  //    excluded above, so only genuinely-unpaid items are on this link).
+  const parentUpdate: Record<string, unknown> = {
+    extras_pay_url: payUrl,
+    extras_pay_link_id: newLinkId,
+    extras_total_pence: totalPence,
+    extras_paid_at: null,
+    golf_qty: combinedGolfQty > 0 ? combinedGolfQty : null,
+    golf_unit_pence: combinedGolfQty > 0 ? golfUnit : null,
+    token_packs: combinedTokenPacks > 0 ? combinedTokenPacks : null,
+    token_unit_pence: combinedTokenPacks > 0 ? tokenUnit : null,
+  };
+  const { error: pUpdErr } = await db
+    .from("bar_reservations")
+    .update(parentUpdate)
+    .eq("id", parentId);
+  if (pUpdErr) {
+    // Couldn't persist the new link — kill it so it can't be paid, roll back
+    // the new pool row, and bail. The OLD link (if any) is still live + valid.
+    await stripe.paymentLinks.update(newLinkId, { active: false }).catch(() => {});
+    await rollbackNewPool();
+    return jsonResponse(
+      { error: `Failed to stamp extras on booking: ${pUpdErr.message}` },
+      { status: 500 },
+    );
   }
 
-  // 3b. When golf/tokens are on the link, record the whole basket on the
-  //     parent so re-opening the booking shows what was added and the
-  //     confirmation email can itemise it behind ONE pay button. A
-  //     pool-ONLY add (no golf/tokens) is left entirely to the legacy path
-  //     above (pool_pay_url on the pool row) — we DON'T touch the parent's
-  //     extras_* columns, so the email's paid-state logic stays correct.
-  if (hasExtras) {
-    const parentUpdate: Record<string, unknown> = {
-      extras_pay_url: payUrl,
-      extras_total_pence: totalPence,
-    };
-    if (wantGolf) {
-      parentUpdate.golf_qty = golfQty;
-      parentUpdate.golf_unit_pence = golfUnit;
-    }
-    if (wantTokens) {
-      parentUpdate.token_packs = tokenPacks;
-      parentUpdate.token_unit_pence = tokenUnit;
-    }
-    const { error: pUpdErr } = await db
+  // 5. Clear pool_pay_url on every pool child of this parent — the combined
+  //    link on the parent is now the ONLY live link, so no second link and no
+  //    stale pay-reminder can fire off a pool child.
+  if (poolChildren.length) {
+    const { error: clrErr } = await db
       .from("bar_reservations")
-      .update(parentUpdate)
-      .eq("id", parentId);
-    if (pUpdErr) warnings.push(`extras not stamped on booking: ${pUpdErr.message}`);
+      .update({ pool_pay_url: null })
+      .eq("parent_reservation_id", parentId)
+      .eq("kind", "pool")
+      .not("pool_pay_url", "is", null);
+    if (clrErr) warnings.push(`couldn't clear old pool links: ${clrErr.message}`);
+  }
+
+  // 6. Deactivate the PREVIOUS combined link so nobody double-pays. Best-effort
+  //    — the new link is already the stored source of truth; a failure here
+  //    just leaves a stale (now-unlinked) Stripe link alive.
+  if (oldLinkId && oldLinkId !== newLinkId) {
+    try {
+      await stripe.paymentLinks.update(oldLinkId, { active: false });
+    } catch (e) {
+      warnings.push(
+        `old pay link not deactivated: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+  // Legacy pool-only links (stamped as pool_pay_url before this change) stored
+  // no plink id, so they can't be deactivated here — flag it so the office can
+  // kill them in Stripe if needed. Going forward every link's id is stored.
+  if (hadLegacyPoolLink && !oldLinkId) {
+    warnings.push(
+      "a pre-existing pool-only pay link couldn't be auto-deactivated (made before this fix) — the new combined link replaces it on the booking.",
+    );
   }
 
   return jsonResponse({
-    reservation_id: poolRowId,
+    reservation_id: newPoolRowId,
     parent_reservation_id: parentId,
     pay_url: payUrl,
+    pay_link_id: newLinkId,
     amount_pence: totalPence,
-    pool_pence: poolPence,
-    golf_pence: wantGolf ? golfUnit * golfQty : 0,
-    token_pence: wantTokens ? tokenUnit * tokenPacks : 0,
+    pool_pence: unpaidPool.reduce((s, c) => s + Math.round(c.amount_pence ?? 0), 0),
+    golf_pence: combinedGolfQty * golfUnit,
+    token_pence: combinedTokenPacks * tokenUnit,
     ...(warnings.length ? { warning: warnings.join("; ") } : {}),
   });
 });

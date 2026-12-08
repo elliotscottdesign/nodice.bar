@@ -356,6 +356,57 @@ async function remindUnpaidBookings(): Promise<{ sent: number; failed: number }>
       failed++;
     }
   }
+
+  // Combined office extras (pool + golf + tokens on one link) live on the
+  // parent booking's extras_pay_url, not pool_pay_url. Nudge those too, with
+  // the same one-time guard so a booking never gets chased twice. The
+  // pay_reminder_sent_at check above already excludes any row handled in the
+  // pool_pay_url pass.
+  const { data: xData, error: xErr } = await db
+    .from("bar_reservations")
+    .select("id, kind, name, email, reservation_date, start_time, extras_pay_url, extras_total_pence")
+    .in("status", ["confirmed", "pending", "paid"])
+    .not("extras_pay_url", "is", null)
+    .is("extras_paid_at", null)
+    .is("pay_reminder_sent_at", null)
+    .gte("reservation_date", todayIso)
+    .lte("created_at", dayAgoIso);
+  if (xErr) {
+    console.error("unpaid extras select:", xErr.message);
+    return { sent, failed };
+  }
+  for (const r of (xData ?? []) as Array<{
+    id: string; kind: string; name: string; email: string;
+    reservation_date: string; start_time: string | null;
+    extras_pay_url: string | null; extras_total_pence: number | null;
+  }>) {
+    if (!r.extras_pay_url || !r.extras_total_pence) continue;
+    try {
+      const firstName = (r.name ?? "").split(" ")[0] || r.name || "there";
+      const amount = r.extras_total_pence % 100 === 0
+        ? `£${r.extras_total_pence / 100}`
+        : `£${(r.extras_total_pence / 100).toFixed(2)}`;
+      const subject = `Your No Dice extras — payment needed`;
+      const nudge = {
+        firstName,
+        date: formatDate(r.reservation_date),
+        time: formatTime(r.start_time),
+        activity: "your booking extras",
+        amount,
+        payUrl: r.extras_pay_url,
+      };
+      await sendEmail(r.email, subject, payNudgeHtml(nudge), payNudgeText(nudge));
+      await db
+        .from("bar_reservations")
+        .update({ pay_reminder_sent_at: new Date().toISOString() })
+        .eq("id", r.id);
+      sent++;
+    } catch (e) {
+      console.error(`unpaid extras ${r.id}:`, e instanceof Error ? e.message : e);
+      failed++;
+    }
+  }
+
   return { sent, failed };
 }
 

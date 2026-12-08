@@ -502,6 +502,38 @@ export default function BarReservationsClient({
     }
   }
 
+  // Roll every still-unpaid extra on this booking into ONE combined pay link,
+  // without adding anything new. Repairs a booking split across two old links
+  // (pool on its own link + golf/tokens on another) — the pool-addon fn sweeps
+  // them together, clears the stale links, and deactivates the previous one.
+  async function recombineExtras(r: UnifiedReservation) {
+    setBusyId(r.id);
+    setErr("");
+    setPoolMsg(null);
+    try {
+      const res = await fetch(POOL_ADDON_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        },
+        body: JSON.stringify({ parent_reservation_id: r.id, recombine: true }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      setPoolMsg({
+        id: r.id,
+        text: `Combined into one pay link.${json?.warning ? ` Note: ${json.warning}` : ""}`,
+      });
+      await reload();
+    } catch (e) {
+      setErr(describe(e, "Failed to combine the extras into one link"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function emailPayLink(r: UnifiedReservation) {
     setBusyId(r.id);
     setErr("");
@@ -813,7 +845,18 @@ export default function BarReservationsClient({
         </AdminCard>
       ) : (
         <div className="space-y-3">
-          {filtered.map((r) => (
+          {filtered.map((r) => {
+            // Per-row extras state. The ONE combined pay link on the parent
+            // (extras_pay_url) is the source of truth for pool + golf + tokens.
+            const addon = r.pool_addon ?? null;
+            const hasGolf = (r.golf_qty ?? 0) > 0;
+            const hasTokens = (r.token_packs ?? 0) > 0;
+            const unified = !!r.extras_pay_url; // combined link on the parent
+            const poolOnLegacyLink = !!addon?.pool_pay_url; // child's own live link
+            const splitLinks = unified && poolOnLegacyLink; // two links → combine
+            const legacyPoolOnly = !unified && !!addon; // old pool-only add
+            const showExtras = unified || hasGolf || hasTokens;
+            return (
             <article
               key={r.id}
               className="rounded-2xl border border-cream/10 bg-ink/40 p-5"
@@ -1037,9 +1080,11 @@ export default function BarReservationsClient({
                 </div>
               )}
 
-              {/* Existing pool add-on on this table booking — one line, with
-                  pay status + the Stripe pay link. */}
-              {r.pool_addon && (
+              {/* LEGACY pool-only add (made before the single-link sweep):
+                  the pool had its own pay link on the child row and there's no
+                  combined parent link. Shown as its own panel. New adds all
+                  roll into the one "Extras on this booking" section below. */}
+              {legacyPoolOnly && addon && (
                 <div className="mt-4 rounded-2xl border border-plonkTeal/25 bg-plonkTeal/5 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-plonkTeal">
@@ -1047,26 +1092,26 @@ export default function BarReservationsClient({
                     </p>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] ${
-                        r.pool_addon.status === "paid"
+                        addon.status === "paid"
                           ? "bg-plonkTeal/15 text-plonkTeal"
                           : "bg-amber-400/15 text-amber-300"
                       }`}
                     >
-                      {r.pool_addon.status === "paid" ? "Paid" : "Unpaid"}
+                      {addon.status === "paid" ? "Paid" : "Unpaid"}
                     </span>
                   </div>
                   <p className="mt-2 text-sm text-cream/85">
-                    {formatDate(r.pool_addon.reservation_date)} ·{" "}
-                    {formatTime(r.pool_addon.start_time)} ·{" "}
-                    {r.pool_addon.duration_minutes} min
-                    {r.pool_addon.amount_pence != null
-                      ? ` · £${(r.pool_addon.amount_pence / 100).toFixed(2)}`
+                    {formatDate(addon.reservation_date)} ·{" "}
+                    {formatTime(addon.start_time)} ·{" "}
+                    {addon.duration_minutes} min
+                    {addon.amount_pence != null
+                      ? ` · £${(addon.amount_pence / 100).toFixed(2)}`
                       : ""}
                   </p>
-                  {r.pool_addon.status !== "paid" && r.pool_addon.pool_pay_url && (
+                  {addon.status !== "paid" && addon.pool_pay_url && (
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <a
-                        href={r.pool_addon.pool_pay_url}
+                        href={addon.pool_pay_url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
@@ -1078,11 +1123,11 @@ export default function BarReservationsClient({
                         onClick={async () => {
                           try {
                             await navigator.clipboard.writeText(
-                              r.pool_addon!.pool_pay_url!,
+                              addon.pool_pay_url!,
                             );
                             setPoolMsg({ id: r.id, text: "Pay link copied to clipboard." });
                           } catch {
-                            setPoolMsg({ id: r.id, text: r.pool_addon!.pool_pay_url! });
+                            setPoolMsg({ id: r.id, text: addon.pool_pay_url! });
                           }
                         }}
                         className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
@@ -1104,27 +1149,42 @@ export default function BarReservationsClient({
                 </div>
               )}
 
-              {/* Golf / token extras added to this booking (office add-on).
-                  Read-only recap so re-opening the booking shows what was
-                  added + the ONE combined pay link covering every extra. */}
-              {((r.golf_qty ?? 0) > 0 || (r.token_packs ?? 0) > 0) && (
+              {/* ONE "Extras on this booking" section — pool + golf + tokens
+                  all on a single combined pay link (extras_pay_url). Never two
+                  sections, never two links. A booking still split across two
+                  old links shows a "Combine into one link" button instead. */}
+              {showExtras && (
                 <div className="mt-4 rounded-2xl border border-plonkYellow/25 bg-plonkYellow/5 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-plonkYellow">
                       Extras on this booking
                     </p>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] ${
-                        r.extras_paid_at
-                          ? "bg-plonkTeal/15 text-plonkTeal"
-                          : "bg-amber-400/15 text-amber-300"
-                      }`}
-                    >
-                      {r.extras_paid_at ? "Paid" : "Unpaid"}
-                    </span>
+                    {!splitLinks && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] ${
+                          r.extras_paid_at
+                            ? "bg-plonkTeal/15 text-plonkTeal"
+                            : "bg-amber-400/15 text-amber-300"
+                        }`}
+                      >
+                        {r.extras_paid_at ? "Paid" : "Unpaid"}
+                      </span>
+                    )}
                   </div>
                   <ul className="mt-2 space-y-1 text-sm text-cream/85">
-                    {(r.golf_qty ?? 0) > 0 && (
+                    {addon && (
+                      <li className="flex justify-between gap-3">
+                        <span>
+                          🎱 Pool · {formatDate(addon.reservation_date)}{" "}
+                          {formatTime(addon.start_time)} ·{" "}
+                          {addon.duration_minutes} min
+                        </span>
+                        <span className="font-semibold">
+                          £{((addon.amount_pence ?? 0) / 100).toFixed(2)}
+                        </span>
+                      </li>
+                    )}
+                    {hasGolf && (
                       <li className="flex justify-between gap-3">
                         <span>
                           🏌️ Golf · {r.golf_qty} ticket
@@ -1139,7 +1199,7 @@ export default function BarReservationsClient({
                         </span>
                       </li>
                     )}
-                    {(r.token_packs ?? 0) > 0 && (
+                    {hasTokens && (
                       <li className="flex justify-between gap-3">
                         <span>
                           🪙 Tokens · {r.token_packs} pack
@@ -1155,47 +1215,80 @@ export default function BarReservationsClient({
                       </li>
                     )}
                   </ul>
-                  {r.extras_total_pence != null && (
-                    <p className="mt-2 border-t border-cream/10 pt-2 text-sm text-cream/85">
-                      Total:{" "}
-                      <span className="font-bold">
-                        £{(r.extras_total_pence / 100).toFixed(2)}
-                      </span>
-                      {r.pool_addon
-                        ? " (incl. pool above — one link covers it all)"
-                        : ""}
-                    </p>
-                  )}
-                  {!r.extras_paid_at && r.extras_pay_url && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <a
-                        href={r.extras_pay_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
-                      >
-                        Open pay link ↗
-                      </a>
+                  {splitLinks ? (
+                    // Two live links (pool on its own, golf/tokens on another).
+                    // Don't show a combined total/pay button — it'd be wrong.
+                    // One click rolls everything into a single link.
+                    <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3">
+                      <p className="text-xs text-amber-200">
+                        These extras are on two separate pay links right now.
+                        Combine them into one link before you send it.
+                      </p>
                       <button
                         type="button"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(
-                              r.extras_pay_url!,
-                            );
-                            setPoolMsg({
-                              id: r.id,
-                              text: "Pay link copied to clipboard.",
-                            });
-                          } catch {
-                            setPoolMsg({ id: r.id, text: r.extras_pay_url! });
-                          }
-                        }}
-                        className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                        disabled={busyId === r.id}
+                        onClick={() => recombineExtras(r)}
+                        className="mt-2 rounded-full bg-plonkTeal px-4 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90 disabled:opacity-50"
                       >
-                        Copy link
+                        {busyId === r.id ? "Combining…" : "Combine into one pay link"}
                       </button>
                     </div>
+                  ) : (
+                    <>
+                      {r.extras_total_pence != null && (
+                        <p className="mt-2 border-t border-cream/10 pt-2 text-sm text-cream/85">
+                          Total:{" "}
+                          <span className="font-bold">
+                            £{(r.extras_total_pence / 100).toFixed(2)}
+                          </span>
+                          <span className="text-cream/55">
+                            {" "}
+                            — one link covers it all
+                          </span>
+                        </p>
+                      )}
+                      {!r.extras_paid_at && r.extras_pay_url && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <a
+                            href={r.extras_pay_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                          >
+                            Open pay link ↗
+                          </a>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(
+                                  r.extras_pay_url!,
+                                );
+                                setPoolMsg({
+                                  id: r.id,
+                                  text: "Pay link copied to clipboard.",
+                                });
+                              } catch {
+                                setPoolMsg({ id: r.id, text: r.extras_pay_url! });
+                              }
+                            }}
+                            className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                          >
+                            Copy link
+                          </button>
+                          {looksLikeRealEmail(r.email) && (
+                            <button
+                              type="button"
+                              disabled={busyId === r.id}
+                              onClick={() => emailPayLink(r)}
+                              className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40 disabled:opacity-50"
+                            >
+                              Email pay link
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -1476,7 +1569,8 @@ export default function BarReservationsClient({
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

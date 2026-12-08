@@ -68,6 +68,9 @@ export type DbBarReservation = {
   token_unit_pence: number | null;
   /** The ONE Stripe Payment Link covering pool + golf + tokens. */
   extras_pay_url: string | null;
+  /** Stripe payment-link id (plink_…) of that one link, so a later add can
+   *  deactivate it before issuing a replacement (no double-pay). */
+  extras_pay_link_id: string | null;
   /** Sum of every extras line on that one link, in pence. */
   extras_total_pence: number | null;
   /** Stamped when the combined extras link is paid. */
