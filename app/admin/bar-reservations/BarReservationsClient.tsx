@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { confirmDialog, alertDialog } from "@/lib/dialog";
 import { AdminCard } from "@/components/admin/AdminCard";
 import { Hint } from "@/components/admin/InfoMode";
@@ -152,6 +152,18 @@ export default function BarReservationsClient({
   const [jumpDate, setJumpDate] = useState("");
   // Inline-edit state — only one row open at a time.
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The inline edit form opens BELOW a long booking card (past the arrived
+  // panel, action row and any pool/extras panels), so without this it lands
+  // off-screen and the office thinks "Edit" did nothing. Smooth-scroll it
+  // into view on open — the repo's click-to-reveal → auto-scroll rule.
+  const editRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!editingId) return;
+    const id = requestAnimationFrame(() => {
+      editRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [editingId]);
   // Invitation maker — which booking's invitation panel is open (one at a time).
   const [invId, setInvId] = useState<string | null>(null);
   // Add-pool-time state (office pool add-on on a table booking). One form
@@ -808,9 +820,13 @@ export default function BarReservationsClient({
                   onClick={() =>
                     editingId === r.id ? cancelEdit() : startEdit(r)
                   }
-                  className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                  className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+                    editingId === r.id
+                      ? "border-plonkPink/60 bg-plonkPink/15 text-plonkPink"
+                      : "border-plonkPink/40 bg-plonkPink/10 text-plonkPink hover:bg-plonkPink/20"
+                  }`}
                 >
-                  {editingId === r.id ? "Close edit" : "Edit"}
+                  {editingId === r.id ? "Close edit" : "✏️ Edit booking"}
                 </button>
                 {/* Add pool time — office pool add-on, only on real table
                     bookings (not pool rows). */}
@@ -1141,7 +1157,10 @@ export default function BarReservationsClient({
               )}
 
               {editingId === r.id && editForm && (
-                <div className="mt-4 rounded-2xl border border-cream/10 bg-ink/30 p-4">
+                <div
+                  ref={editRef}
+                  className="mt-4 scroll-mt-24 rounded-2xl border border-plonkPink/30 bg-ink/30 p-4"
+                >
                   <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-cream/55">
                     Edit booking
                   </p>

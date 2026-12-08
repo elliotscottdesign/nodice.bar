@@ -73,6 +73,18 @@ export default function BookingsClient() {
     phone: string;
     notes: string;
   } | null>(null);
+  // The golf rows are a table; opening the inline editor expands a row that
+  // can land below the fold, so the office thinks "Edit" did nothing. Scroll
+  // it into view on open — matches the pool/table editor + the repo's
+  // click-to-reveal → auto-scroll rule.
+  const editRef = useRef<HTMLTableRowElement | null>(null);
+  useEffect(() => {
+    if (!editingId) return;
+    const id = requestAnimationFrame(() => {
+      editRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [editingId]);
   type SortKey =
     | "ref" | "slot" | "customer" | "size" | "total" | "status";
   const [sortKey, setSortKey] = useState<SortKey>("slot");
@@ -471,9 +483,13 @@ export default function BookingsClient() {
                             <button
                               type="button"
                               onClick={() => (editing ? cancelEdit() : startEdit(b))}
-                              className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                              className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+                                editing
+                                  ? "border-plonkPink/60 bg-plonkPink/15 text-plonkPink"
+                                  : "border-plonkPink/40 bg-plonkPink/10 text-plonkPink hover:bg-plonkPink/20"
+                              }`}
                             >
-                              {editing ? "Close" : "Edit"}
+                              {editing ? "Close" : "✏️ Edit booking"}
                             </button>
                             {b.status === "pending" && (
                               <button
@@ -509,9 +525,9 @@ export default function BookingsClient() {
                         </td>
                       </tr>
                       {editing && editForm && (
-                        <tr className="border-b border-cream/5 bg-ink/40">
+                        <tr ref={editRef} className="scroll-mt-24 border-b border-cream/5 bg-ink/40">
                           <td colSpan={7} className="px-5 py-4">
-                            <div className="rounded-2xl border border-cream/10 bg-ink/30 p-4">
+                            <div className="rounded-2xl border border-plonkPink/30 bg-ink/30 p-4">
                               <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-cream/55">
                                 Edit booking {b.reference}
                               </p>
