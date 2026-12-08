@@ -141,6 +141,23 @@ function inSpecialRail(e: DbCalendarEvent): boolean {
 function inDjRail(e: DbCalendarEvent): boolean {
   return groupOf(e) === "DJ" || taggedDj(e);
 }
+// A named DJ PARTY (founder, 8 Dec 2026): a booked DJ night billed under its
+// OWN name — "French Press x No Dice", "LIGHT UP A TREE", "Monkey Stomp Blues"
+// — as opposed to a plain resident set shown by the DJ's handle (Will Grice,
+// DAMO). A party is an event in its own right, so it belongs on the Special
+// events rail too, not only the Music sessions rail. A plain set (handle only,
+// no night_name) stays music-only. The night_name comes straight off the DJ
+// feed (dj_slots) via loadDjNightsInRange, so this needs no manual re-entry in
+// this site's events table — add the night in the team hub and it appears here.
+// NB open-decks jams can carry a theme name too; the caller excludes those (a
+// free sign-up is not a special), see the openDecksDates guard below.
+function isNamedDjParty(e: DbCalendarEvent): boolean {
+  return (
+    isDjEvent(e) &&
+    typeof e.dj_night_name === "string" &&
+    e.dj_night_name.trim() !== ""
+  );
+}
 // The group used for a card's pill + fallback poster on a given rail. On the
 // Special events rail a DJ-category event that got in via ticket/tag reads as
 // a Special Event, not a DJ Night; POOL/FOOD keep their own label.
@@ -210,11 +227,32 @@ export default function UpcomingEvents({
   }, [days]);
 
   const cards = useMemo(() => {
+    // Dates that have an open-decks listing (od-… events). A night in the DJ
+    // feed marked kind="opendecks" is mapped with a theme name too, but a free
+    // sign-up jam is NOT a Special Event — so a named-party match on one of
+    // these dates is dropped from the Special events rail (it still shows on
+    // the Music sessions rail / the open-decks page).
+    const openDecksDates = new Set(
+      events.filter((e) => e.id.startsWith("od-")).map((e) => e.event_date),
+    );
     // Which rail each event belongs to — an event can be in BOTH (a ticketed
     // DJ night shows on Music sessions AND Special events). The events rail
     // keeps out plain drink deals (they're not ticketed/tagged special); CUE
-    // stays (group POOL). See inSpecialRail / inDjRail.
-    let list = events.filter((e) => (kind === "djs" ? inDjRail(e) : inSpecialRail(e)));
+    // stays (group POOL). It DOES include a named DJ party (French Press, Light
+    // Up A Tree…) — a billed night is a special in its own right. See
+    // inSpecialRail / inDjRail / isNamedDjParty.
+    let list = events.filter((e) =>
+      kind === "djs"
+        ? inDjRail(e)
+        : inSpecialRail(e) ||
+          // A named party from the DJ feed. Excluded when it's an open-decks
+          // jam, or when it's a TICKETED party (ticket_event_id set) — then a
+          // richer shadow events-table row already carries it onto this rail
+          // with its Buy-Tickets CTA, so the feed copy would just double it.
+          (isNamedDjParty(e) &&
+            !e.ticket_event_id &&
+            !openDecksDates.has(e.event_date)),
+    );
 
     if (kind === "djs") {
       // A DJ night can arrive from BOTH the events table and the team-hub DJ
