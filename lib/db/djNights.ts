@@ -285,6 +285,7 @@ export async function loadDjNightsInRange(
         // admin can provision from the night's own name/slot.
         dj_slot: n.slot ?? null,
         dj_night_name: n.night_name ?? null,
+        dj_open_decks: n.kind === "opendecks",
         sells_tickets: Boolean(shadowId) || n.sells_tickets === true,
         ticket_url: ticketUrl,
         ticket_event_id: shadowId,

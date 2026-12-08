@@ -149,11 +149,12 @@ function inDjRail(e: DbCalendarEvent): boolean {
 // no night_name) stays music-only. The night_name comes straight off the DJ
 // feed (dj_slots) via loadDjNightsInRange, so this needs no manual re-entry in
 // this site's events table — add the night in the team hub and it appears here.
-// NB open-decks jams can carry a theme name too; the caller excludes those (a
-// free sign-up is not a special), see the openDecksDates guard below.
+// A free OPEN-DECKS jam (dj_open_decks) can carry a theme name too but is NOT a
+// special, so it's excluded here.
 function isNamedDjParty(e: DbCalendarEvent): boolean {
   return (
     isDjEvent(e) &&
+    e.dj_open_decks !== true &&
     typeof e.dj_night_name === "string" &&
     e.dj_night_name.trim() !== ""
   );
@@ -227,14 +228,6 @@ export default function UpcomingEvents({
   }, [days]);
 
   const cards = useMemo(() => {
-    // Dates that have an open-decks listing (od-… events). A night in the DJ
-    // feed marked kind="opendecks" is mapped with a theme name too, but a free
-    // sign-up jam is NOT a Special Event — so a named-party match on one of
-    // these dates is dropped from the Special events rail (it still shows on
-    // the Music sessions rail / the open-decks page).
-    const openDecksDates = new Set(
-      events.filter((e) => e.id.startsWith("od-")).map((e) => e.event_date),
-    );
     // Which rail each event belongs to — an event can be in BOTH (a ticketed
     // DJ night shows on Music sessions AND Special events). The events rail
     // keeps out plain drink deals (they're not ticketed/tagged special); CUE
@@ -245,13 +238,12 @@ export default function UpcomingEvents({
       kind === "djs"
         ? inDjRail(e)
         : inSpecialRail(e) ||
-          // A named party from the DJ feed. Excluded when it's an open-decks
-          // jam, or when it's a TICKETED party (ticket_event_id set) — then a
-          // richer shadow events-table row already carries it onto this rail
-          // with its Buy-Tickets CTA, so the feed copy would just double it.
-          (isNamedDjParty(e) &&
-            !e.ticket_event_id &&
-            !openDecksDates.has(e.event_date)),
+          // A named party from the DJ feed. Excluded when it's a TICKETED party
+          // (ticket_event_id set) — a richer shadow events-table row already
+          // carries it onto this rail with its Buy-Tickets CTA, so the feed
+          // copy would just double it. (Open-decks jams are already excluded
+          // inside isNamedDjParty.)
+          (isNamedDjParty(e) && !e.ticket_event_id),
     );
 
     if (kind === "djs") {
