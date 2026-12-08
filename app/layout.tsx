@@ -148,7 +148,13 @@ const STRUCTURED_DATA = {
     },
     {
       "@type": "OpeningHoursSpecification",
-      dayOfWeek: ["Friday", "Saturday"],
+      dayOfWeek: "Friday",
+      opens: "15:00",
+      closes: "00:00",
+    },
+    {
+      "@type": "OpeningHoursSpecification",
+      dayOfWeek: "Saturday",
       opens: "12:00",
       closes: "00:00",
     },
