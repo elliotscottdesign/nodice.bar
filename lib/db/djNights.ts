@@ -41,6 +41,10 @@ type FeedNight = {
   image?: string | null;
   instagram?: string | null;
   night_name?: string | null;
+  // The team-hub DJ Sessions PARTY tag — the founder marks a night as a party
+  // (a billed, special night) vs a plain resident set. Drives whether it also
+  // appears on the homepage Special events rail.
+  is_party?: boolean | null;
   genres?: string[] | null;
   set_type?: string | null;
   // DJ Special Events — the team hub flags selected nights to sell tickets.
@@ -285,7 +289,10 @@ export async function loadDjNightsInRange(
         // admin can provision from the night's own name/slot.
         dj_slot: n.slot ?? null,
         dj_night_name: n.night_name ?? null,
-        dj_open_decks: n.kind === "opendecks",
+        // The PARTY tag off the DJ Sessions tool — this, not the mere presence
+        // of a night name, is what promotes a DJ night onto the Special events
+        // rail. Open-decks jams are never parties, so they stay off it.
+        dj_is_party: n.is_party === true,
         sells_tickets: Boolean(shadowId) || n.sells_tickets === true,
         ticket_url: ticketUrl,
         ticket_event_id: shadowId,

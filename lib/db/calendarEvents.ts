@@ -56,10 +56,10 @@ export type DbCalendarEvent = {
   /** The night's own name ("BATUKE DE SICLANO"), used as the ticket event name
    *  when provisioning — richer than the DJ handle in `title`. */
   dj_night_name?: string | null;
-  /** True when this DJ-feed night is a free OPEN-DECKS jam (feed kind
-   *  "opendecks"), not a booked set. It can carry a theme name, so this flag
-   *  is what keeps an open-decks night off the homepage Special events rail. */
-  dj_open_decks?: boolean;
+  /** The team-hub DJ Sessions PARTY tag (feed `is_party`). A tagged night is a
+   *  billed party, so it also shows on the homepage Special events rail — this
+   *  flag, not the presence of a night name, is what decides that. */
+  dj_is_party?: boolean;
   /** The founder flagged this DJ night to sell tickets in the team-hub DJ tool. */
   sells_tickets?: boolean;
   /** Public Buy-Tickets URL for a ticketed DJ night — the shadow event's
