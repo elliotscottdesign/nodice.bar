@@ -258,7 +258,7 @@ Deno.serve(async (req) => {
   const { data: evRow, error: evErr } = await db
     .from("events")
     .select(
-      "id, name, category, registration_open, bookable, max_attendees, paid_entries_count, event_date, start_time",
+      "id, name, category, tags, registration_open, bookable, max_attendees, paid_entries_count, event_date, start_time",
     )
     .eq("id", input.tournament_id)
     .maybeSingle();
@@ -272,7 +272,8 @@ Deno.serve(async (req) => {
   // (tournament_type='teams'), not the events platform — fall back there when
   // the events lookup misses (public /pingpong page, founder 6 Aug 2026).
   let ev = evRow as {
-    id: string; name: string; category: string; registration_open: boolean;
+    id: string; name: string; category: string; tags: string[] | null;
+    registration_open: boolean;
     bookable: boolean; max_attendees: number | null; paid_entries_count: number;
     event_date: string | null; start_time: string | null;
   } | null;
@@ -294,7 +295,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Tournament not found" }, { status: 404 });
     }
     ev = {
-      id: tRow.id, name: tRow.name, category: "pingpong_tournament_teams",
+      id: tRow.id, name: tRow.name, category: "pingpong_tournament_teams", tags: null,
       registration_open: tRow.registration_open, bookable: tRow.bookable,
       max_attendees: tRow.max_teams, paid_entries_count: tRow.paid_entries_count,
       event_date: tRow.event_date, start_time: tRow.start_time,
@@ -336,7 +337,14 @@ Deno.serve(async (req) => {
       }
     }
   }
+  // A night qualifies by CATEGORY or by carrying the POOL tag (founder,
+  // 9 Dec 2026). The tag route is how a SPECIALS night — CUE KILLER NIGHT,
+  // CUE 9 BALL NIGHT — stays bookable: picking SPECIALS in the admin rewrites
+  // the category to special_event, which used to fail here at the very last
+  // step, after the customer had filled the whole form in.
+  const poolTagged = (ev.tags ?? []).includes("POOL");
   if (
+    !poolTagged &&
     ev.category !== "pool_tournament_doubles" &&
     ev.category !== "pool_tournament_singles" &&
     ev.category !== "pool_special" &&

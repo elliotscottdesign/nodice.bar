@@ -113,11 +113,17 @@ export async function loadOpenTournaments(): Promise<DbTournament[]> {
         .select(
           "id, name, description, event_date, start_time, category, max_attendees, bookable, registration_open, paid_entries_count, poster_url, external_link, created_at, updated_at",
         )
-        .in("category", [
-          "pool_tournament_doubles",
-          "pool_tournament_singles",
-          "pool_special",
-        ])
+        // An event reaches /pool by its CATEGORY (the regular comps) or by
+        // carrying the POOL TAG (founder, 9 Dec 2026). The second route is
+        // what a special pool night needs: picking SPECIALS in the admin
+        // rewrites the category to special_event, and before this the night
+        // silently dropped off /pool altogether — CUE KILLER NIGHT and CUE
+        // 9 BALL NIGHT had posters made and were listed nowhere. Tagging it
+        // POOL as well as SPECIALS puts it back on the schedule while
+        // SPECIALS still drives how it looks.
+        .or(
+          "category.in.(pool_tournament_doubles,pool_tournament_singles,pool_special),tags.cs.{POOL}",
+        )
         .eq("show_on_pool_schedule", true)
         .eq("registration_open", true)
         .gte("event_date", today)
@@ -148,10 +154,9 @@ export async function loadOpenTournaments(): Promise<DbTournament[]> {
     description: string | null;
     event_date: string;
     start_time: string | null;
-    category:
-      | "pool_tournament_doubles"
-      | "pool_tournament_singles"
-      | "pool_special";
+    // Any category can arrive here now, since the POOL tag is a second way
+    // in — anything that is not one of the two comp shapes is a special.
+    category: string;
     max_attendees: number | null;
     bookable: boolean;
     registration_open: boolean;
