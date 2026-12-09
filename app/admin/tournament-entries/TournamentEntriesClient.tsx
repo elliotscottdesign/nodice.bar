@@ -18,6 +18,13 @@ import { buildMonthGrid, ymd } from "@/lib/calendarGrid";
 import AddTournamentEntryForm from "@/components/admin/AddTournamentEntryForm";
 import Notice from "@/components/Notice";
 import BookingLockedTag from "@/components/admin/BookingLockedTag";
+import RefundControls from "@/components/admin/RefundControls";
+import {
+  loadRefundsFor,
+  refundedPence,
+  type BookingRefund,
+  type RefundSource,
+} from "@/lib/db/refunds";
 
 // Unified "Special events & tournaments" bookings tracker. Browses
 // every tournament (legacy `tournaments` table) AND the relevant
@@ -113,6 +120,8 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export default function TournamentEntriesClient() {
   const [events, setEvents] = useState<TrackerEvent[]>([]);
   const [rows, setRows] = useState<TrackerEntryRow[]>([]);
+  // Refund history, keyed by entry id (merged across both entry tables).
+  const [refunds, setRefunds] = useState<Map<string, BookingRefund[]>>(new Map());
   const [tournaments, setTournaments] = useState<DbTournament[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -171,10 +180,28 @@ export default function TournamentEntriesClient() {
       setEvents(evs);
       setRows(allRows);
       setTournaments(tourneys);
+      void loadRefundHistory(allRows);
     } catch (e) {
       setErr(describe(e, "Failed to load bookings"));
     } finally {
       setLoading(false);
+    }
+  }
+
+  // Refund history for the current entries (both tables). Degrades quietly —
+  // a failure here just means no "refunded" badges, never a broken page.
+  async function loadRefundHistory(allRows: TrackerEntryRow[]) {
+    try {
+      const tIds = allRows.filter((r) => r.eventSource === "tournament").map((r) => r.id);
+      const eIds = allRows.filter((r) => r.eventSource === "event").map((r) => r.id);
+      const [tMap, eMap] = await Promise.all([
+        loadRefundsFor("tournament_entries", tIds),
+        loadRefundsFor("event_entries", eIds),
+      ]);
+      const merged = new Map<string, BookingRefund[]>([...tMap, ...eMap]);
+      setRefunds(merged);
+    } catch {
+      /* refund badges are optional */
     }
   }
   useEffect(() => {
@@ -1027,15 +1054,35 @@ export default function TournamentEntriesClient() {
                       )}
                     </td>
                     <td className="px-4 py-3 align-top text-right">
-                      {e.status === "paid" && (
-                        <button
-                          onClick={() => handleSetStatus(e, "refunded")}
-                          disabled={busy}
-                          className="text-xs uppercase tracking-wider text-plonkYellow hover:underline disabled:opacity-30"
-                          title="Mark as refunded (do the actual refund in Stripe first)"
-                        >
-                          Mark refunded
-                        </button>
+                      {e.status === "paid" && (e.amount_pence ?? 0) > 0 && (
+                        <div className="flex justify-end">
+                          <RefundControls
+                            sourceTable={
+                              (e.eventSource === "tournament"
+                                ? "tournament_entries"
+                                : "event_entries") as RefundSource
+                            }
+                            sourceId={e.id}
+                            who={e.team_name}
+                            lines={[
+                              {
+                                line: "entry",
+                                label: "Entry",
+                                paidPence: e.amount_pence ?? 0,
+                                refundedPence: refundedPence(
+                                  refunds.get(e.id),
+                                  "entry",
+                                ),
+                              },
+                            ]}
+                            onRefunded={reload}
+                          />
+                        </div>
+                      )}
+                      {e.status === "refunded" && (
+                        <span className="text-[11px] uppercase tracking-wider text-plonkYellow">
+                          ✓ Refunded
+                        </span>
                       )}
                       {e.status === "pending_payment" && (
                         <button

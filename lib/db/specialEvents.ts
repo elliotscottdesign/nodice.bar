@@ -66,6 +66,8 @@ export type TrackerEntry = {
   paid_at: string | null;
   notes: string | null;
   created_at: string;
+  // What the entrant paid, in pence — used to offer a refund on paid rows.
+  amount_pence: number | null;
   // Present on doubles/teams tournament rows; always null for events.
   partner_name?: string | null;
   partner_email?: string | null;
@@ -197,6 +199,7 @@ function fromTournamentEntry(e: DbTournamentEntry): TrackerEntry {
     paid_at: e.paid_at,
     notes: e.notes,
     created_at: e.created_at,
+    amount_pence: e.entry_fee_pence ?? null,
     partner_name: p.partner_name ?? null,
     partner_email: p.partner_email ?? null,
     partner_phone: p.partner_phone ?? null,
@@ -219,6 +222,7 @@ function fromEventEntry(e: DbEventEntry): TrackerEntry {
     paid_at: e.paid_at,
     notes: e.notes,
     created_at: e.created_at,
+    amount_pence: e.amount_paid_pence ?? null,
     partner_name: null,
     partner_email: null,
     partner_phone: null,

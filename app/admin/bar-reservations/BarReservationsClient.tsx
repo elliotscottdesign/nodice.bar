@@ -20,6 +20,12 @@ import {
 } from "@/lib/db/barReservations";
 import { loadEnquiryIdsByBookingIds } from "@/lib/db/enquiries";
 import { supabase } from "@/lib/supabase";
+import RefundControls from "@/components/admin/RefundControls";
+import {
+  loadRefundsFor,
+  refundedPence,
+  type BookingRefund,
+} from "@/lib/db/refunds";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
 import PayStatusChip from "@/components/admin/PayStatusChip";
@@ -138,6 +144,7 @@ export default function BarReservationsClient({
   // show a "View enquiry" link back to the comms thread). Batched reverse
   // lookup per load; empty when a booking has no enquiry.
   const [enquiryLinks, setEnquiryLinks] = useState<Record<string, string>>({});
+  const [refunds, setRefunds] = useState<Map<string, BookingRefund[]>>(new Map());
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -240,6 +247,12 @@ export default function BarReservationsClient({
         setEnquiryLinks(await loadEnquiryIdsByBookingIds(data.map((r) => r.id)));
       } catch {
         setEnquiryLinks({});
+      }
+      // Refund history for these bookings — optional (no badges on failure).
+      try {
+        setRefunds(await loadRefundsFor("bar_reservations", data.map((r) => r.id)));
+      } catch {
+        setRefunds(new Map());
       }
     } catch (e) {
       setErr(describe(e, "Failed to load reservations"));
@@ -1045,14 +1058,49 @@ export default function BarReservationsClient({
                     ? "🎟 Edit invitation"
                     : "🎟 Invitation maker"}
                 </button>
+                {/* Real in-app refund — booking fee and paid extras as
+                    separate lines, each editable (full or partial). Falls back
+                    to nothing when there's no card payment to refund. */}
+                <RefundControls
+                  sourceTable="bar_reservations"
+                  sourceId={r.id}
+                  who={r.name}
+                  lines={[
+                    ...(r.stripe_payment_intent_id && (r.amount_pence ?? 0) > 0
+                      ? [
+                          {
+                            line: "fee" as const,
+                            label: "Booking fee",
+                            paidPence: r.amount_pence ?? 0,
+                            refundedPence: refundedPence(refunds.get(r.id), "fee"),
+                          },
+                        ]
+                      : []),
+                    ...(r.extras_paid_at && (r.extras_total_pence ?? 0) > 0
+                      ? [
+                          {
+                            line: "extras" as const,
+                            label: "Extras (golf · tokens)",
+                            paidPence: r.extras_total_pence ?? 0,
+                            refundedPence: refundedPence(
+                              refunds.get(r.id),
+                              "extras",
+                            ),
+                          },
+                        ]
+                      : []),
+                  ]}
+                  onRefunded={reload}
+                />
                 {r.stripe_payment_intent_id && (
                   <a
                     href={STRIPE_PAYMENT_URL(r.stripe_payment_intent_id)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                    className="rounded-full border border-cream/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/55 transition hover:bg-cream/5"
+                    title="Open this payment in the Stripe dashboard"
                   >
-                    Refund in Stripe ↗
+                    Stripe ↗
                   </a>
                 )}
                 {/* Explicit PAID / UNPAID chip (founder 4 Nov 2026). Paid =
