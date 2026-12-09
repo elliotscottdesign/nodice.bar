@@ -68,3 +68,25 @@ Supabase project (rntcujcpsozvuxvmlejv). Clear your claim when done.
   `/score` to the existing admin + kiosk skip list (it is one screen with no
   room for an overlay and sets no cookies of its own). Claim cleared; if you
   have that file open, merge rather than overwrite.
+
+- **SHIPPED — multiple tags per event (POOL on a SPECIALS night)**
+  (`tournament` lane, 9–10 Dec 2026). An event is ONE thing to LOOK at and
+  several things to FIND: `events.category` still drives presentation (poster,
+  colour, badge — SPECIALS wins), and the previously-unused `events.tags`
+  text[] carries the extra filter tags. Why: picking SPECIALS in the admin
+  rewrote the category, and `/pool` only ever accepted the three pool
+  categories — so CUE KILLER NIGHT (9 Dec) and CUE 9 BALL NIGHT (16 Dec)
+  dropped off /pool entirely, posters and all, and `tournament-checkout` would
+  have refused the booking at the final step.
+  Touched: `lib/db/tournaments.ts` (`loadOpenTournaments` accepts a night by
+  category OR a POOL tag), `supabase/functions/tournament-checkout/index.ts`
+  (same rule on the paying side — deployed), `app/(public)/events/page.tsx`
+  (filter chips match every tag a night carries, not just the category's).
+  `lib/db/calendarEvents.ts` needed nothing in the end — the `dj-tickets`
+  session had already plumbed `tags` through.
+  **Shared file claimed and cleared: `app/admin/events/EventsAdminClient.tsx`**
+  — the tag picker was single-select, so the founder could not add POOL to a
+  special himself (December's three were tagged by hand). Reassigned to the
+  `tournament` lane by the founder on 10 Dec; the picker is now multi-select,
+  one tag stays primary (it is what writes `category`), the rest write
+  `events.tags`. If you have that file open, merge rather than overwrite.
