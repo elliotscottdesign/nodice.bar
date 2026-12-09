@@ -136,6 +136,24 @@ function chipForEvent(ev: DbCalendarEvent): string | null {
   return CATEGORY_TO_CHIP[ev.category ?? ""] ?? null;
 }
 
+/** EVERY tag an event answers to, for the filter chips (founder, 9 Dec 2026:
+ *  "multiple tagging… with special events still taking the precedence, and
+ *  then pool for any other filter listings"). A night is one thing to LOOK at
+ *  — chipForEvent above, driven by its category, so SPECIALS still wins the
+ *  poster, colour and badge — but it can be findable under several. A pool
+ *  special tagged SPECIALS + POOL turns up under both chips instead of
+ *  falling out of POOL the moment it is made special. */
+function chipsForEvent(ev: DbCalendarEvent): string[] {
+  const out = new Set<string>();
+  const primary = chipForEvent(ev);
+  if (primary) out.add(primary);
+  for (const t of ev.tags ?? []) {
+    const up = String(t).toUpperCase();
+    if (FILTER_CHIPS.includes(up)) out.add(up);
+  }
+  return [...out];
+}
+
 // Where a card goes when you click it.
 //
 // Every event now opens its own shareable page at /event?o=<id> (founder,
@@ -437,10 +455,10 @@ export default function EventsPage() {
       allCatsOn
         ? events
         : events.filter((e) => {
-            // Match on the event's category-derived chip; events with no chip
-            // (arcade/golf/other) drop out when the filter is narrowed.
-            const chip = chipForEvent(e);
-            return chip ? selectedCats.has(chip) : false;
+            // Match on ANY of the event's chips — its category-derived one
+            // plus any extra tags. Events with no chip at all (arcade/golf/
+            // other) drop out when the filter is narrowed.
+            return chipsForEvent(e).some((c) => selectedCats.has(c));
           }),
     [events, selectedCats, allCatsOn],
   );
