@@ -2158,8 +2158,8 @@ function EnquiryDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70">
-      <div className="h-full w-full max-w-md overflow-y-auto border-l border-cream/15 bg-ink p-5">
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/70 sm:p-6">
+      <div className="h-full w-full max-w-4xl overflow-y-auto border-x border-cream/15 bg-ink p-5 sm:rounded-2xl sm:border sm:shadow-2xl">
         <div className="mb-3 flex items-start justify-between gap-2">
           <h2 className="font-display text-2xl">
             {enquiry.contact_name || enquiry.event_type || "Enquiry"}
