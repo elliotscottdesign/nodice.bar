@@ -120,6 +120,10 @@ export default function TournamentEntriesClient() {
 
   // Event browser.
   const [typeFilter, setTypeFilter] = useState<"all" | TrackerTypeGroup>("all");
+  // Free-text search over the event CARD browser — matches an event's name
+  // (founder 9 Dec 2026: "need to be able to search for events here"). Separate
+  // from `search` below, which scopes the sign-ups/entrants tables.
+  const [eventQuery, setEventQuery] = useState("");
   // Date filter — the SAME pills as the Bookings view (founder 20 Oct 2026,
   // prep for merging into one booking system + CRM). Defaults to "upcoming".
   const [dateFilter, setDateFilter] = useState<
@@ -191,16 +195,22 @@ export default function TournamentEntriesClient() {
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const todayIso = iso(now);
     const weekIso = iso(new Date(now.getTime() + 7 * 86400_000));
+    const q = eventQuery.trim().toLowerCase();
     return events.filter((e) => {
       if (typeFilter !== "all" && e.typeGroup !== typeFilter) return false;
+      // Name search runs independently of the date window: a search is a
+      // deliberate lookup, so it should find a past OR future event by name
+      // without the customer first flipping the date pills.
+      if (q && !(e.name ?? "").toLowerCase().includes(q)) return false;
       const sd = e.event_date;
+      if (q) return true;
       if (dateFilter === "today") return sd === todayIso;
       if (dateFilter === "upcoming") return sd >= todayIso;
       if (dateFilter === "week") return sd >= todayIso && sd <= weekIso;
       if (dateFilter === "past") return sd < todayIso;
       return true; // "all"
     });
-  }, [events, typeFilter, dateFilter, now]);
+  }, [events, typeFilter, dateFilter, now, eventQuery]);
 
   const typeCounts = useMemo(() => {
     const c: Record<TrackerTypeGroup, number> = {
@@ -602,6 +612,42 @@ export default function TournamentEntriesClient() {
         ))}
       </div>
 
+      {/* Search the event browser by name (founder 9 Dec 2026). Overrides the
+          date pills while there's a query, so a name lookup finds past or
+          future events without flipping to "All dates" first. */}
+      <div className="relative max-w-md">
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-cream/40">
+          🔍
+        </span>
+        <input
+          type="text"
+          value={eventQuery}
+          onChange={(e) => {
+            setEventQuery(e.target.value);
+            setSelectedKey(null);
+          }}
+          placeholder="Search events by name…"
+          className="w-full rounded-full border border-cream/15 bg-ink/40 py-2 pl-10 pr-10 text-sm text-cream placeholder:text-cream/40 focus:border-plonkPink focus:outline-none"
+        />
+        {eventQuery && (
+          <button
+            type="button"
+            onClick={() => setEventQuery("")}
+            aria-label="Clear search"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-cream/50 hover:text-cream"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      {eventQuery.trim() && (
+        <p className="-mt-2 text-xs text-cream/55">
+          {visibleEvents.length}{" "}
+          {visibleEvents.length === 1 ? "event" : "events"} matching “
+          {eventQuery.trim()}” · all dates
+        </p>
+      )}
+
       {/* Focus / deselect chip. */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
@@ -630,7 +676,9 @@ export default function TournamentEntriesClient() {
           <p className="text-sm text-cream/60">Loading…</p>
         ) : visibleEvents.length === 0 ? (
           <p className="rounded-xl border border-cream/10 bg-ink/40 px-6 py-10 text-center text-sm text-cream/60">
-            No events in this filter yet.
+            {eventQuery.trim()
+              ? `No events match “${eventQuery.trim()}”.`
+              : "No events in this filter yet."}
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
