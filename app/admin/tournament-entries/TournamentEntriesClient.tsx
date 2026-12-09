@@ -214,6 +214,15 @@ export default function TournamentEntriesClient() {
     return m;
   }, [events]);
 
+  // Tournament entry fee by tournament id — used to pre-fill a refund amount
+  // (the entry row itself has no price). Event entries carry their own
+  // amount_pence, so this is only needed for tournament-sourced rows.
+  const tournamentFeeById = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of tournaments) m.set(t.id, t.entry_fee_pence ?? 0);
+    return m;
+  }, [tournaments]);
+
   // Events in the active type + date filter (drives the card grid + calendar
   // + the combined "all events" entries scope). Date logic mirrors the Bookings
   // view exactly (ISO string compare) so the two read the same.
@@ -1054,31 +1063,39 @@ export default function TournamentEntriesClient() {
                       )}
                     </td>
                     <td className="px-4 py-3 align-top text-right">
-                      {e.status === "paid" && (e.amount_pence ?? 0) > 0 && (
-                        <div className="flex justify-end">
-                          <RefundControls
-                            sourceTable={
-                              (e.eventSource === "tournament"
-                                ? "tournament_entries"
-                                : "event_entries") as RefundSource
-                            }
-                            sourceId={e.id}
-                            who={e.team_name}
-                            lines={[
-                              {
-                                line: "entry",
-                                label: "Entry",
-                                paidPence: e.amount_pence ?? 0,
-                                refundedPence: refundedPence(
-                                  refunds.get(e.id),
-                                  "entry",
-                                ),
-                              },
-                            ]}
-                            onRefunded={reload}
-                          />
-                        </div>
-                      )}
+                      {(() => {
+                        const paidPence =
+                          e.amount_pence ??
+                          (e.eventSource === "tournament"
+                            ? tournamentFeeById.get(e.eventId) ?? 0
+                            : 0);
+                        if (e.status !== "paid" || paidPence <= 0) return null;
+                        return (
+                          <div className="flex justify-end">
+                            <RefundControls
+                              sourceTable={
+                                (e.eventSource === "tournament"
+                                  ? "tournament_entries"
+                                  : "event_entries") as RefundSource
+                              }
+                              sourceId={e.id}
+                              who={e.team_name}
+                              lines={[
+                                {
+                                  line: "entry",
+                                  label: "Entry",
+                                  paidPence,
+                                  refundedPence: refundedPence(
+                                    refunds.get(e.id),
+                                    "entry",
+                                  ),
+                                },
+                              ]}
+                              onRefunded={reload}
+                            />
+                          </div>
+                        );
+                      })()}
                       {e.status === "refunded" && (
                         <span className="text-[11px] uppercase tracking-wider text-plonkYellow">
                           ✓ Refunded

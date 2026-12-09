@@ -199,7 +199,9 @@ function fromTournamentEntry(e: DbTournamentEntry): TrackerEntry {
     paid_at: e.paid_at,
     notes: e.notes,
     created_at: e.created_at,
-    amount_pence: e.entry_fee_pence ?? null,
+    // The entry row carries no fee — a tournament entry's price lives on the
+    // tournament itself. The UI fills the refund default from the tournament.
+    amount_pence: null,
     partner_name: p.partner_name ?? null,
     partner_email: p.partner_email ?? null,
     partner_phone: p.partner_phone ?? null,
