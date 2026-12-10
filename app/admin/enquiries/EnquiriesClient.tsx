@@ -101,7 +101,12 @@ import {
   type EnquiryType,
   ENQUIRY_TYPE_LABEL,
 } from "@/lib/db/enquiries";
-import { setBarReservationStatus } from "@/lib/db/barReservations";
+import {
+  setBarReservationStatus,
+  loadBarReservationById,
+  updateBarReservation,
+  type DbBarReservation,
+} from "@/lib/db/barReservations";
 import { lockBookingOrder } from "@/lib/db/bookingOrders";
 import BookingPreorder from "@/components/admin/BookingPreorder";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
@@ -2065,6 +2070,332 @@ function QuickLinksEditor() {
   );
 }
 
+// A coloured break line between the drawer's major sections — a dot, a label
+// and a tinted rule, so the panel reads as distinct blocks instead of one wall
+// of text. Tones are written as full literal class names so Tailwind keeps them.
+const SECTION_TONES = {
+  teal: { dot: "bg-plonkTeal", text: "text-plonkTeal", line: "bg-plonkTeal/25" },
+  yellow: { dot: "bg-plonkYellow", text: "text-plonkYellow", line: "bg-plonkYellow/25" },
+  pink: { dot: "bg-plonkPink", text: "text-plonkPink", line: "bg-plonkPink/25" },
+  amber: { dot: "bg-amber-400", text: "text-amber-300", line: "bg-amber-400/25" },
+  cream: { dot: "bg-cream/50", text: "text-cream/55", line: "bg-cream/15" },
+} as const;
+
+function SectionDivider({
+  label,
+  tone = "cream",
+}: {
+  label: string;
+  tone?: keyof typeof SECTION_TONES;
+}) {
+  const t = SECTION_TONES[tone];
+  return (
+    <div className="mb-3 mt-7 flex items-center gap-2">
+      <span className={`h-2 w-2 rounded-full ${t.dot}`} />
+      <span className={`text-[11px] font-bold uppercase tracking-widest ${t.text}`}>
+        {label}
+      </span>
+      <span className={`h-px flex-1 ${t.line}`} />
+    </div>
+  );
+}
+
+// Inline booking editor — when an enquiry is linked to a real table booking
+// (linked_kind='booking'), load that bar_reservations row and let the office
+// edit it right here: date, time, length, party size, contact + notes, and
+// flip its status. Writes straight to bar_reservations via updateBarReservation
+// / setBarReservationStatus, so changes show everywhere the booking appears
+// (calendar, bookings list, till). No more "notes/comms only" — the CRM can
+// actually change the booking.
+function BookingEditSection({
+  enquiry,
+  onReload,
+}: {
+  enquiry: Enquiry;
+  onReload: () => Promise<void>;
+}) {
+  const linked = enquiry.linked_kind === "booking" && !!enquiry.linked_id;
+  const [row, setRow] = useState<DbBarReservation | null>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [form, setForm] = useState<{
+    date: string;
+    time: string;
+    dur: string;
+    party: string;
+    name: string;
+    email: string;
+    phone: string;
+    notes: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!linked) {
+      setRow(null);
+      return;
+    }
+    loadBarReservationById(enquiry.linked_id)
+      .then((r) => {
+        if (alive) setRow(r);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [linked, enquiry.linked_id]);
+
+  if (!linked) return null;
+  if (!row)
+    return (
+      <div className="rounded-lg border border-cream/10 bg-ink/40 px-3 py-2 text-xs text-cream/40">
+        Loading the linked booking…
+      </div>
+    );
+
+  const prettyDate = (() => {
+    try {
+      return new Date(`${row.reservation_date}T${row.start_time}`).toLocaleDateString(
+        "en-GB",
+        { weekday: "short", day: "numeric", month: "short" },
+      );
+    } catch {
+      return row.reservation_date;
+    }
+  })();
+  const statusTone =
+    row.status === "paid" || row.status === "confirmed"
+      ? "text-plonkTeal"
+      : row.status === "cancelled" || row.status === "refunded"
+        ? "text-red-400"
+        : "text-plonkYellow";
+
+  function startEdit() {
+    if (!row) return;
+    setForm({
+      date: row.reservation_date,
+      time: row.start_time.slice(0, 5),
+      dur: String(row.duration_minutes),
+      party: String(row.party_size),
+      name: row.name || "",
+      email: row.email || "",
+      phone: row.phone || "",
+      notes: row.notes || "",
+    });
+    setMsg(null);
+    setOpen(true);
+  }
+
+  async function save() {
+    if (!form || !row) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      await updateBarReservation(row.id, {
+        reservation_date: form.date,
+        start_time: form.time,
+        duration_minutes: parseInt(form.dur, 10) || 60,
+        party_size: parseInt(form.party, 10) || 2,
+        name: form.name,
+        email: form.email,
+        phone: form.phone,
+        notes: form.notes,
+      });
+      const fresh = await loadBarReservationById(row.id);
+      if (fresh) setRow(fresh);
+      setOpen(false);
+      setMsg("Saved ✓ — updated everywhere this booking shows.");
+      await onReload();
+    } catch (e) {
+      setMsg(describe(e, "Couldn't save the booking."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changeStatus(s: DbBarReservation["status"]) {
+    if (!row) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      await setBarReservationStatus(row.id, s);
+      const fresh = await loadBarReservationById(row.id);
+      if (fresh) setRow(fresh);
+      await onReload();
+    } catch (e) {
+      setMsg(describe(e, "Couldn't change the status."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const pillCls =
+    "rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-plonkTeal/60 hover:text-plonkTeal disabled:opacity-40";
+
+  return (
+    <div className="rounded-xl border border-plonkTeal/30 bg-plonkTeal/5 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-bold text-cream/90">
+            🎟 {prettyDate} · {row.start_time.slice(0, 5)}
+          </div>
+          <div className="mt-0.5 text-xs text-cream/60">
+            {row.party_size} {row.party_size === 1 ? "guest" : "guests"} ·{" "}
+            {row.duration_minutes} min · {row.kind}
+          </div>
+        </div>
+        <span
+          className={`shrink-0 text-[10px] font-bold uppercase tracking-wider ${statusTone}`}
+        >
+          {row.status}
+        </span>
+      </div>
+
+      {!open ? (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <button type="button" onClick={startEdit} className={pillCls}>
+            ✏️ Edit booking
+          </button>
+          {row.status !== "confirmed" && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => changeStatus("confirmed")}
+              className={pillCls}
+            >
+              ✓ Confirm
+            </button>
+          )}
+          {row.status !== "cancelled" && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => changeStatus("cancelled")}
+              className="rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-red-500/60 hover:text-red-400 disabled:opacity-40"
+            >
+              Cancel booking
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Date
+              </span>
+              <DatePickerInput
+                value={form!.date}
+                onChange={(iso: string) =>
+                  setForm((f) => (f ? { ...f, date: iso } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream focus:border-plonkTeal focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Time
+              </span>
+              <input
+                type="time"
+                value={form!.time}
+                onChange={(e) =>
+                  setForm((f) => (f ? { ...f, time: e.target.value } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Length (min)
+              </span>
+              <input
+                type="number"
+                min={30}
+                step={30}
+                value={form!.dur}
+                onChange={(e) =>
+                  setForm((f) => (f ? { ...f, dur: e.target.value } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Party size
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={form!.party}
+                onChange={(e) =>
+                  setForm((f) => (f ? { ...f, party: e.target.value } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream"
+              />
+            </label>
+          </div>
+          <input
+            value={form!.name}
+            onChange={(e) =>
+              setForm((f) => (f ? { ...f, name: e.target.value } : f))
+            }
+            placeholder="Name"
+            className={inputCls}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              value={form!.email}
+              onChange={(e) =>
+                setForm((f) => (f ? { ...f, email: e.target.value } : f))
+              }
+              placeholder="Email"
+              className={inputCls}
+            />
+            <input
+              value={form!.phone}
+              onChange={(e) =>
+                setForm((f) => (f ? { ...f, phone: e.target.value } : f))
+              }
+              placeholder="Phone"
+              className={inputCls}
+            />
+          </div>
+          <textarea
+            value={form!.notes}
+            onChange={(e) =>
+              setForm((f) => (f ? { ...f, notes: e.target.value } : f))
+            }
+            rows={2}
+            placeholder="Booking notes…"
+            className={inputCls}
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={save}
+              className="rounded-full border border-plonkTeal/50 bg-plonkTeal/15 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/25 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "Save booking"}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setOpen(false)}
+              className="rounded-full border border-cream/20 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/60 disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {msg && <p className="mt-2 text-[11px] text-cream/65">{msg}</p>}
+    </div>
+  );
+}
+
 function EnquiryDrawer({
   enquiry,
   onClose,
@@ -2090,6 +2421,7 @@ function EnquiryDrawer({
   const [editNotes, setEditNotes] = useState(false);
   const [sending, setSending] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [avail, setAvail] = useState<DayAvailability | null>(null);
   const [fuDate, setFuDate] = useState(
     enquiry.followup_at ? enquiry.followup_at.slice(0, 10) : "",
@@ -2190,6 +2522,8 @@ function EnquiryDrawer({
             </button>
           ))}
         </div>
+
+        <SectionDivider label="Chase & routing" tone="amber" />
 
         {/* Follow up — chase this customer on a date (default 7 days). Moves it
             to the Follow up section; when the date passes it turns amber and
@@ -2302,9 +2636,19 @@ function EnquiryDrawer({
           </a>
         )}
 
+        <SectionDivider label="Booking & fulfilment" tone="teal" />
+
         <FulfilmentSection enquiry={enquiry} onReload={onReload} />
 
+        {enquiry.linked_kind === "booking" && enquiry.linked_id && (
+          <div className="mt-3">
+            <BookingEditSection enquiry={enquiry} onReload={onReload} />
+          </div>
+        )}
+
         <PosterSection enquiry={enquiry} onReload={onReload} />
+
+        <SectionDivider label="Enquiry details" tone="cream" />
 
         <dl className="space-y-1.5 text-sm">
           <Row k="Email" v={enquiry.contact_email} />
@@ -2346,11 +2690,10 @@ function EnquiryDrawer({
           </div>
         )}
 
-        <div className="mt-4">
-          <div className="mb-1 flex items-center justify-between">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-cream/55">
-              Notes
-            </p>
+        <SectionDivider label="Notes" tone="yellow" />
+
+        <div>
+          <div className="mb-1 flex items-center justify-end">
             <button
               type="button"
               onClick={() => {
@@ -2394,12 +2737,22 @@ function EnquiryDrawer({
           )}
         </div>
 
-        <div className="mt-4">
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-widest text-cream/55">
-            Thread
-          </p>
+        <SectionDivider label="Conversation" tone="pink" />
+
+        <div>
+          {messages.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setShowEarlier((v) => !v)}
+              className="mb-2 text-[10px] font-bold uppercase tracking-wider text-plonkPink/80 hover:underline"
+            >
+              {showEarlier
+                ? "▴ Hide earlier messages"
+                : `▾ Show the ${messages.length - 1} earlier message${messages.length - 1 === 1 ? "" : "s"}`}
+            </button>
+          )}
           <div className="space-y-2">
-            {messages.map((m) => (
+            {(showEarlier ? messages : messages.slice(-1)).map((m) => (
               <div
                 key={m.id}
                 className="rounded-lg border border-cream/10 bg-ink/40 p-2 text-xs"
@@ -2466,7 +2819,9 @@ function EnquiryDrawer({
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center gap-2">
+        <SectionDivider label="Manage" tone="cream" />
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onSave}
