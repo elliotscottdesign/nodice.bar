@@ -2,11 +2,17 @@
 // enquiry-sent-sync — append Gmail thread messages onto the CRM thread
 // =============================================================
 // POST /functions/v1/enquiry-sent-sync
-// Body: { app: "nodice-crm-scanner", items: [
+// Body (thread sync): { app: "nodice-crm-scanner", items: [
 //   { gmail_message_id, sent_at (ISO), subject, body,
 //     direction?: "in" | "out",      // default "out" (older scanners)
 //     from_email?, to_email?, thread_message_ids?: string[] }
 // ] }
+//
+// Also serves a scanner liveness heartbeat for the CRM's "Last synced" chip:
+//   { app, heartbeat: true }  → records now() (app-tag guarded). The scanner
+//                               pings this once per run, synced or not.
+//   { read_heartbeat: true }  → { last_run: <iso|null> }. OPEN (no app tag) so
+//                               the CRM board reads it with just the anon key.
 //
 // The Gmail scanner reads recent conversations (Sent + Inbox) and posts every
 // message in them here. For each we find the matching enquiry and append it to
@@ -70,9 +76,36 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
-  let b: { app?: string; items?: Item[] };
+  let b: { app?: string; items?: Item[]; heartbeat?: boolean; read_heartbeat?: boolean };
   try { b = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+
+  // Heartbeat READ — open (no app tag needed), so the CRM board can show a
+  // "Last synced — Xm ago" chip with just the anon key. Returns when the scanner
+  // last pinged (ISO), or null if it never has. Non-sensitive (a timestamp).
+  if (b.read_heartbeat) {
+    const { data } = await db
+      .from("crm_settings")
+      .select("value")
+      .eq("key", "scanner_last_run")
+      .maybeSingle();
+    return json({ last_run: (data?.value as string) ?? null });
+  }
+
   if (b.app !== APP_TAG) return json({ error: "unauthorized" }, 401);
+
+  // Heartbeat WRITE — the scanner pings once per trigger run (even when nothing
+  // synced), so "last synced" reflects that the scanner is alive, not just that
+  // mail moved. Stored in the existing crm_settings key/value store (no new
+  // table). Guarded by the app tag like every other write here.
+  if (b.heartbeat) {
+    const now = new Date().toISOString();
+    await db
+      .from("crm_settings")
+      .upsert({ key: "scanner_last_run", value: now, updated_at: now }, { onConflict: "key" })
+      .then(() => {}, () => {});
+    return json({ ok: true, heartbeat: true, last_run: now });
+  }
+
   const items = Array.isArray(b.items) ? b.items : [];
 
   let logged = 0, skipped = 0;

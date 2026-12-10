@@ -125,6 +125,23 @@ function scanInbox() {
     " skipped (inbox + spam).");
 
   syncThreads(SYNC_LOOKBACK, MAX_SYNC_THREADS);
+  pingHeartbeat_(); // tell the CRM the scanner is alive (powers "Last synced")
+}
+
+// One heartbeat per trigger run — fires every time, whether or not anything
+// synced, so the CRM board can show "Last synced — Xm ago". Best-effort.
+function pingHeartbeat_() {
+  try {
+    UrlFetchApp.fetch(SENT_ENDPOINT, {
+      method: "post",
+      contentType: "application/json",
+      headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY },
+      payload: JSON.stringify({ app: APP_TAG, heartbeat: true }),
+      muteHttpExceptions: true
+    });
+  } catch (e) {
+    Logger.log("Heartbeat error: " + e);
+  }
 }
 
 // ---- THREAD SYNC -----------------------------------------------------
