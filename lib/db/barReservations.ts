@@ -87,6 +87,30 @@ export type DbBarReservation = {
   /** When the manager locked the final arrived headcount (end of night).
    *  null = still open to edit. */
   arrived_locked_at: string | null;
+  // ── No-show deposit (£10/head card hold) ──────────────────────────
+  /** Heads the deposit was sized for (defaults to party_size). */
+  deposit_heads: number | null;
+  /** Per-head rate in pence (DB default 1000 = £10). */
+  deposit_rate_pence: number | null;
+  /** deposit_heads × rate, in pence. */
+  deposit_pence: number | null;
+  /** Single-use token for the customer's /deposit card-save link. */
+  deposit_token: string | null;
+  /** Provisional-hold TTL: an online booking counts toward the concurrent
+   *  seated cap only while this is in the future; cleared on card-save. */
+  deposit_hold_expires_at: string | null;
+  /** link_sent | held | released | charged | charge_failed | cancelled. */
+  hold_status: string | null;
+  /** Stripe ids for the saved-card hold / no-show charge. */
+  stripe_customer_id: string | null;
+  stripe_setup_intent_id: string | null;
+  stripe_pm_id: string | null;
+  noshow_payment_intent_id: string | null;
+  /** Lifecycle stamps for the deposit. */
+  card_saved_at: string | null;
+  released_at: string | null;
+  charged_at: string | null;
+  cancelled_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -122,6 +146,20 @@ export type NewBarReservation = Omit<
   | "amount_pence"
   | "stripe_payment_intent_id"
   | "paid_at"
+  | "deposit_heads"
+  | "deposit_rate_pence"
+  | "deposit_pence"
+  | "deposit_token"
+  | "deposit_hold_expires_at"
+  | "hold_status"
+  | "stripe_customer_id"
+  | "stripe_setup_intent_id"
+  | "stripe_pm_id"
+  | "noshow_payment_intent_id"
+  | "card_saved_at"
+  | "released_at"
+  | "charged_at"
+  | "cancelled_at"
 > & {
   heard_from?: string | null;
   marketing_opt_in?: boolean;

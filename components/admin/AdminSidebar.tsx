@@ -18,6 +18,7 @@ const NAV: { label: string; href: string; group?: string }[] = [
 
   { label: "Golf Bookings", href: "/admin/bookings", group: "Bookings" },
   { label: "Table reservations", href: "/admin/table-reservations", group: "Bookings" },
+  { label: "No-show deposits", href: "/admin/no-shows", group: "Bookings" },
   { label: "Pool reservations", href: "/admin/pool-reservations", group: "Bookings" },
   { label: "Special events & tournaments", href: "/admin/tournament-entries", group: "Bookings" },
 

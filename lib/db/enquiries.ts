@@ -506,18 +506,66 @@ async function callEdge<T>(fn: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-// Create a full-payment Stripe Payment Link for the amount the office types in.
-// Stamps payment_url + amount_pence on the enquiry (done server-side).
+// One priced row on a combined payment link (house drink / golf / tokens / …).
+export type PayLineItem = { name: string; amount_pence: number; quantity: number };
+
+// Create a Stripe Payment Link for an enquiry. Either a single typed amount, or
+// an itemised basket (line_items) that becomes one link with a line per item —
+// the client sees the breakdown and pays it in one go. Stamps payment_url +
+// amount_pence (the basket total) on the enquiry, server-side.
 export async function createEnquiryPaymentLink(
   enquiryId: string,
   amountPence: number,
   description?: string,
+  lineItems?: PayLineItem[],
 ): Promise<{ pay_url: string; amount_pence: number }> {
   return callEdge("enquiry-payment", {
     enquiry_id: enquiryId,
     amount_pence: amountPence,
     description,
+    ...(lineItems && lineItems.length ? { line_items: lineItems } : {}),
   });
+}
+
+// A single pickable option from the live party-planner config (the same source
+// the public /xmas + kids builders read, edited in the office Xmas editor).
+// `category` is "drinks" (per-head, has a per-head quantity) or "entertainment"
+// (per-head flat, e.g. the gaming pack = golf · tokens · pool · darts). `price`
+// is in whole pounds per head.
+export type PartyOption = {
+  id: string;
+  name: string;
+  price: number;
+  desc: string;
+  qty: boolean;
+  category: string;
+};
+
+// Pull the live drinks + entertainment options straight from the party-planner
+// config (xmas-packages edge fn, action:"get"), so the CRM builder always
+// matches what the office last set. Returns [] if unreachable — the builder's
+// custom rows still let the office price a bespoke package by hand.
+export async function loadPartyPackageOptions(): Promise<PartyOption[]> {
+  try {
+    const j = await callEdge<{ data?: { options?: Record<string, unknown>[] } }>(
+      "xmas-packages",
+      { action: "get" },
+    );
+    const opts = Array.isArray(j?.data?.options) ? j.data!.options! : [];
+    return opts
+      .filter((o) => o && !o.note)
+      .map((o) => ({
+        id: String(o.id ?? ""),
+        name: String(o.name ?? ""),
+        price: Number(o.price) || 0,
+        desc: String(o.desc ?? ""),
+        qty: !!o.qty,
+        category: String(o.category ?? ""),
+      }))
+      .filter((o) => o.id && o.name);
+  } catch {
+    return [];
+  }
 }
 
 // Email the client their summary (+ pay link if one exists). Office-initiated.
