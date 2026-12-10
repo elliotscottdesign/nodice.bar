@@ -21,6 +21,7 @@ import {
 import { loadEnquiryIdsByBookingIds } from "@/lib/db/enquiries";
 import { supabase } from "@/lib/supabase";
 import RefundControls from "@/components/admin/RefundControls";
+import DepositControl from "@/components/admin/DepositControl";
 import {
   loadRefundsFor,
   refundedPence,
@@ -1031,6 +1032,13 @@ export default function BarReservationsClient({
                       ? "🎱 Add more pool"
                       : "🎱 Add pool time"}
                   </button>
+                )}
+                {/* No-show deposit — card-save link for this table booking.
+                    Online /book/table bookings save a card themselves; this
+                    is for office/CRM-created table bookings (type the heads,
+                    get a single-use link to send). */}
+                {r.kind === "table" && (
+                  <DepositControl r={r} onReload={reload} />
                 )}
                 {/* Add golf tickets + tokens — paid extras on this booking
                     (one pay link, no slot booked), like Add pool time. */}
