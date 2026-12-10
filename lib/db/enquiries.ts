@@ -192,7 +192,7 @@ export async function checkDateAvailability(
       .lt("reservation_date", nextIso),
     db
       .from("events")
-      .select("name")
+      .select("name,paused")
       .gte("event_date", iso)
       .lt("event_date", nextIso),
   ]);
@@ -210,6 +210,7 @@ export async function checkDateAvailability(
     }
   }
   const events = (ev.data ?? [])
+    .filter((e: { paused?: boolean | null }) => !e.paused) // paused = not on
     .map((e: { name?: string }) => e.name || "")
     .filter(Boolean);
   // Rough load flag: a chunky table count/covers or a listed event = getting busy.
