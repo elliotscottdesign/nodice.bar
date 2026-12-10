@@ -346,11 +346,30 @@ function buildBrief(e: Enquiry): string {
   ].join("\n");
 }
 
+// Status colour scheme (founder, 10 Dec): New = blue, Pencilled = yellow,
+// Confirmed = green, Lost/cancelled = red. Used for card borders, the column
+// headers and the drawer stage pills so the whole CRM reads by status at a
+// glance.
 const STATUS_STYLE: Record<EnquiryStatus, string> = {
-  new: "border-cream/25 text-cream/80",
+  new: "border-sky-500/60 text-sky-300",
   pencilled: "border-plonkYellow/60 text-plonkYellow",
-  confirmed: "border-plonkTeal/60 text-plonkTeal",
-  lost: "border-cream/15 text-cream/40",
+  confirmed: "border-emerald-500/60 text-emerald-400",
+  lost: "border-red-500/55 text-red-400",
+};
+
+const STATUS_HEAD: Record<EnquiryStatus, { text: string; dot: string }> = {
+  new: { text: "text-sky-300", dot: "bg-sky-400" },
+  pencilled: { text: "text-plonkYellow", dot: "bg-plonkYellow" },
+  confirmed: { text: "text-emerald-400", dot: "bg-emerald-400" },
+  lost: { text: "text-red-400", dot: "bg-red-500" },
+};
+
+// Active-pill styling for the drawer stage mover, matching STATUS_HEAD.
+const STATUS_PILL_ACTIVE: Record<EnquiryStatus, string> = {
+  new: "border-sky-400 bg-sky-500/15 text-sky-300",
+  pencilled: "border-plonkYellow bg-plonkYellow/15 text-plonkYellow",
+  confirmed: "border-emerald-400 bg-emerald-500/15 text-emerald-400",
+  lost: "border-red-500 bg-red-500/15 text-red-400",
 };
 
 const SOURCES: EnquirySource[] = [
@@ -1047,8 +1066,15 @@ export default function EnquiriesClient() {
             >
               <div className="mb-2 px-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
-                    {STATUS_LABEL[st]}
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 rounded-full ${STATUS_HEAD[st].dot}`}
+                    />
+                    <span
+                      className={`text-[11px] font-bold uppercase tracking-widest ${STATUS_HEAD[st].text}`}
+                    >
+                      {STATUS_LABEL[st]}
+                    </span>
                   </span>
                   <span className="text-[11px] text-cream/40">
                     {byStatus[st].length}
@@ -1077,12 +1103,8 @@ export default function EnquiriesClient() {
                         }
                       }}
                       className={`group relative block w-full cursor-pointer rounded-lg border bg-ink/50 p-2.5 text-left transition hover:border-cream/40 ${
-                        f.overdue
-                          ? "border-red-500/60"
-                          : followupDue
-                            ? "border-amber-400/70 bg-amber-400/5"
-                            : STATUS_STYLE[e.status]
-                      }`}
+                        STATUS_STYLE[e.status]
+                      } ${followupDue ? "bg-amber-400/5" : ""}`}
                     >
                       <div className="flex items-start justify-between gap-1.5">
                         <div className="min-w-0 flex-1">
@@ -2280,6 +2302,20 @@ function BookingEditSection({
         </div>
       ) : (
         <div className="mt-3 space-y-2">
+          {/* Big Save at the TOP-right so it's always one tap away */}
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-plonkTeal">
+              Edit booking
+            </span>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={save}
+              className="rounded-full bg-plonkTeal px-6 py-2.5 text-sm font-bold uppercase tracking-wider text-ink shadow-lg transition hover:brightness-110 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "💾 Save booking"}
+            </button>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
@@ -2371,22 +2407,23 @@ function BookingEditSection({
             placeholder="Booking notes…"
             className={inputCls}
           />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={save}
-              className="rounded-full border border-plonkTeal/50 bg-plonkTeal/15 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/25 disabled:opacity-40"
-            >
-              {saving ? "Saving…" : "Save booking"}
-            </button>
+          {/* Big Save at the BOTTOM-right too — Cancel sits on the left */}
+          <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
               disabled={saving}
               onClick={() => setOpen(false)}
-              className="rounded-full border border-cream/20 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/60 disabled:opacity-40"
+              className="rounded-full border border-cream/20 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-cream/60 disabled:opacity-40"
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={save}
+              className="rounded-full bg-plonkTeal px-6 py-2.5 text-sm font-bold uppercase tracking-wider text-ink shadow-lg transition hover:brightness-110 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "💾 Save booking"}
             </button>
           </div>
         </div>
@@ -2514,7 +2551,7 @@ function EnquiryDrawer({
               onClick={() => onMove(enquiry.id, st)}
               className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
                 enquiry.status === st
-                  ? "border-plonkTeal bg-plonkTeal/15 text-plonkTeal"
+                  ? STATUS_PILL_ACTIVE[st]
                   : "border-cream/15 text-cream/60 hover:border-cream/40"
               }`}
             >
@@ -3090,7 +3127,13 @@ function FulfilmentSection({
   enquiry: Enquiry;
   onReload: () => Promise<void>;
 }) {
-  const [open, setOpen] = useState(enquiry.status === "confirmed");
+  // Open the fulfilment panel by default when there's no booking yet, so the
+  // (pre-filled) "Create booking" form is visible up front — otherwise the
+  // only way to start a booking was hidden behind a collapsed accordion.
+  const [open, setOpen] = useState(
+    enquiry.status === "confirmed" ||
+      !(enquiry.linked_kind === "booking" && !!enquiry.linked_id),
+  );
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [payCopied, setPayCopied] = useState(false);
@@ -3276,8 +3319,8 @@ function FulfilmentSection({
 
           {/* Add booking — writes a real reservation + (optional) pay link */}
           <div>
-            <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-cream/50">
-              Add booking
+            <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-plonkTeal/70">
+              ➕ New booking
             </p>
             {enquiry.linked_kind === "booking" && enquiry.linked_id ? (
               <a
@@ -3344,8 +3387,10 @@ function FulfilmentSection({
                 </button>
                 <Hint>
                   <p className="text-[10px] text-cream/40">
-                    Writes a real reservation (holds the slot) + a pay link if you
-                    add an amount. Then send the confirmation email below.
+                    Name, email &amp; phone are carried from this enquiry; date &amp;
+                    party are pre-filled. Writes a real reservation (holds the
+                    slot) + a pay link if you add an amount. Then send the
+                    confirmation email below.
                   </p>
                 </Hint>
               </div>
