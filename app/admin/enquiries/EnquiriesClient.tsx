@@ -73,6 +73,9 @@ import {
   checkDateAvailability,
   type DayAvailability,
   createEnquiryPaymentLink,
+  type PayLineItem,
+  loadPartyPackageOptions,
+  type PartyOption,
   createEnquiryBooking,
   type NewBooking,
   sendEnquiryEmail,
@@ -3120,6 +3123,359 @@ function PosterSection({
 //  • Email: one-click branded email to the client (summary link + pay link).
 //  • Kitchen/bar pre-event brief (copy/print).
 //  • Shareable client summary link.
+// Party-package builder — reads the LIVE planner config (house drink, gaming
+// pack = golf · tokens · pool · darts, etc.) and turns a pick-and-count basket
+// into ONE combined Stripe link with a line per item. Everything per head × the
+// guest count; custom rows cover anything bespoke. Edit the planner options in
+// the office Xmas editor and this stays in step.
+function PartyPackageBuilder({
+  enquiry,
+  onReload,
+}: {
+  enquiry: Enquiry;
+  onReload: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [opts, setOpts] = useState<PartyOption[] | null>(null);
+  const [guests, setGuests] = useState(
+    enquiry.party_size ? String(enquiry.party_size) : "",
+  );
+  // Per-option count: drinks = drinks-per-head; entertainment = 0/1 (on/off).
+  const [picks, setPicks] = useState<Record<string, number>>({});
+  const [custom, setCustom] = useState<
+    { id: number; name: string; price: string; qty: string }[]
+  >([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    if (open && opts === null) {
+      loadPartyPackageOptions()
+        .then(setOpts)
+        .catch(() => setOpts([]));
+    }
+  }, [open, opts]);
+
+  const g = Math.max(0, Math.round(Number(guests) || 0));
+  const drinks = (opts || []).filter((o) => o.category === "drinks");
+  const games = (opts || []).filter((o) => o.category === "entertainment");
+
+  const lineItems: PayLineItem[] = [];
+  for (const o of drinks) {
+    const per = picks[o.id] || 0;
+    if (per > 0 && g > 0)
+      lineItems.push({
+        name: `${o.name} (×${per} per head)`,
+        amount_pence: Math.round(o.price * 100),
+        quantity: per * g,
+      });
+  }
+  for (const o of games) {
+    if ((picks[o.id] || 0) > 0 && g > 0)
+      lineItems.push({
+        name: `${o.name} (${g} guests)`,
+        amount_pence: Math.round(o.price * 100),
+        quantity: g,
+      });
+  }
+  for (const c of custom) {
+    const p = Number(c.price);
+    const q = Math.round(Number(c.qty) || 0);
+    if (Number.isFinite(p) && p > 0 && q > 0)
+      lineItems.push({
+        name: (c.name || "").trim() || "Extra",
+        amount_pence: Math.round(p * 100),
+        quantity: q,
+      });
+  }
+  const totalPence = lineItems.reduce(
+    (s, l) => s + l.amount_pence * l.quantity,
+    0,
+  );
+
+  function setPer(id: string, delta: number) {
+    setPicks((prev) => {
+      const next = Math.max(0, (prev[id] || 0) + delta);
+      return { ...prev, [id]: next };
+    });
+  }
+  function toggle(id: string) {
+    setPicks((prev) => ({ ...prev, [id]: prev[id] ? 0 : 1 }));
+  }
+
+  async function create() {
+    if (!lineItems.length) {
+      setErr("Pick at least one item, and set the guest count.");
+      return;
+    }
+    if (totalPence < 100) {
+      setErr("Package total must be at least £1.");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await createEnquiryPaymentLink(
+        enquiry.id,
+        totalPence,
+        `${enquiry.event_type || "Party"} package`,
+        lineItems,
+      );
+      setMsg("Combined pay link ready — it's in the payment box above, to send.");
+      await onReload();
+    } catch (e) {
+      setErr(describe(e, "Couldn't create the package link."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const money = (p: number) =>
+    `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
+
+  return (
+    <div className="rounded-lg border border-plonkTeal/25 bg-plonkTeal/[0.04]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-3 py-2 text-left"
+      >
+        <span className="text-[11px] font-bold uppercase tracking-wider text-plonkTeal">
+          🎉 Build a party package
+        </span>
+        <span className="text-[11px] text-cream/50">
+          {open ? "▾" : "▸"} live planner prices
+        </span>
+      </button>
+
+      {open && (
+        <div className="space-y-3 border-t border-plonkTeal/15 px-3 py-3">
+          {/* Guests */}
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-cream/60">
+              Guests
+            </label>
+            <input
+              value={guests}
+              onChange={(e) => setGuests(e.target.value)}
+              inputMode="numeric"
+              placeholder="e.g. 15"
+              className="w-20 rounded-md border border-cream/20 bg-ink px-2 py-1 text-sm text-cream placeholder:text-cream/35"
+            />
+            <span className="text-[11px] text-cream/45">
+              per-head prices × guests
+            </span>
+          </div>
+
+          {opts === null ? (
+            <p className="text-[11px] text-cream/50">Loading live options…</p>
+          ) : (
+            <>
+              {drinks.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+                    Drinks (per head)
+                  </p>
+                  {drinks.map((o) => (
+                    <div
+                      key={o.id}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                        {o.name}{" "}
+                        <span className="text-cream/45">
+                          {money(Math.round(o.price * 100))}/head
+                        </span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPer(o.id, -1)}
+                          className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                        >
+                          −
+                        </button>
+                        <span className="w-5 text-center text-sm text-cream">
+                          {picks[o.id] || 0}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPer(o.id, 1)}
+                          className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {games.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+                    Games &amp; entertainment (per head)
+                  </p>
+                  {games.map((o) => {
+                    const on = (picks[o.id] || 0) > 0;
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => toggle(o.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition ${
+                          on
+                            ? "border-plonkTeal/60 bg-plonkTeal/15"
+                            : "border-cream/15 hover:bg-cream/5"
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                          {o.name}{" "}
+                          <span className="text-cream/45">
+                            {money(Math.round(o.price * 100))}/head
+                          </span>
+                        </span>
+                        <span
+                          className={`shrink-0 text-[11px] font-bold ${on ? "text-plonkTeal" : "text-cream/40"}`}
+                        >
+                          {on ? "Added ✓" : "Add"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {opts.length === 0 && (
+                <p className="text-[11px] text-cream/50">
+                  Couldn&apos;t reach the live planner options — add the package
+                  as custom rows below.
+                </p>
+              )}
+            </>
+          )}
+
+          {/* Custom rows — anything bespoke (separate golf/tokens, food, etc.) */}
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+              Custom rows
+            </p>
+            {custom.map((c, i) => (
+              <div key={c.id} className="flex items-center gap-1.5">
+                <input
+                  value={c.name}
+                  onChange={(e) =>
+                    setCustom((prev) =>
+                      prev.map((x) =>
+                        x.id === c.id ? { ...x, name: e.target.value } : x,
+                      ),
+                    )
+                  }
+                  placeholder="Item"
+                  className="min-w-0 flex-1 rounded-md border border-cream/20 bg-ink px-2 py-1 text-[12px] text-cream placeholder:text-cream/35"
+                />
+                <div className="relative w-20 shrink-0">
+                  <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-cream/50">
+                    £
+                  </span>
+                  <input
+                    value={c.price}
+                    onChange={(e) =>
+                      setCustom((prev) =>
+                        prev.map((x) =>
+                          x.id === c.id ? { ...x, price: e.target.value } : x,
+                        ),
+                      )
+                    }
+                    inputMode="decimal"
+                    placeholder="0"
+                    className="w-full rounded-md border border-cream/20 bg-ink py-1 pl-5 pr-1.5 text-[12px] text-cream placeholder:text-cream/35"
+                  />
+                </div>
+                <span className="text-cream/40">×</span>
+                <input
+                  value={c.qty}
+                  onChange={(e) =>
+                    setCustom((prev) =>
+                      prev.map((x) =>
+                        x.id === c.id ? { ...x, qty: e.target.value } : x,
+                      ),
+                    )
+                  }
+                  inputMode="numeric"
+                  placeholder="qty"
+                  className="w-14 shrink-0 rounded-md border border-cream/20 bg-ink px-2 py-1 text-[12px] text-cream placeholder:text-cream/35"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustom((prev) => prev.filter((x) => x.id !== c.id))
+                  }
+                  className="shrink-0 text-cream/40 hover:text-red-400"
+                  aria-label="Remove row"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() =>
+                setCustom((prev) => [
+                  ...prev,
+                  { id: Date.now(), name: "", price: "", qty: "1" },
+                ])
+              }
+              className="text-[11px] font-semibold text-plonkTeal hover:underline"
+            >
+              + Add a custom row
+            </button>
+          </div>
+
+          {/* Running total + create */}
+          {lineItems.length > 0 && (
+            <div className="space-y-1 rounded-md border border-cream/10 bg-ink/60 p-2 text-[11px] text-cream/70">
+              {lineItems.map((l, i) => (
+                <div key={i} className="flex justify-between gap-2">
+                  <span className="min-w-0 truncate">
+                    {l.name} × {l.quantity}
+                  </span>
+                  <span className="shrink-0 text-cream/85">
+                    {money(l.amount_pence * l.quantity)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {err && <p className="text-[11px] text-red-400">{err}</p>}
+          {msg && <p className="text-[11px] text-plonkTeal">{msg}</p>}
+
+          <button
+            type="button"
+            onClick={create}
+            disabled={busy || !lineItems.length}
+            className="w-full rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
+          >
+            {busy
+              ? "Creating…"
+              : lineItems.length
+                ? `Create combined link — ${money(totalPence)}`
+                : "Pick items to build a package"}
+          </button>
+          <p className="text-[10px] text-cream/40">
+            Makes one Stripe link for the whole basket and stamps it on this
+            enquiry — then send it with “Send client email”. Overwrites any
+            existing link on this enquiry.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FulfilmentSection({
   enquiry,
   onReload,
@@ -3439,6 +3795,10 @@ function FulfilmentSection({
                   </button>
                 </>
               )}
+            </div>
+            {/* Party-package builder — live planner prices → one combined link */}
+            <div className="mb-2">
+              <PartyPackageBuilder enquiry={enquiry} onReload={onReload} />
             </div>
             {enquiry.payment_url ? (
               <div className="space-y-2">
