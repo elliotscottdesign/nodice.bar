@@ -230,6 +230,119 @@ function categoryForPickedTag(
   return tagForCategory(current) === tag ? current : TAG_DEFAULT_CATEGORY[tag];
 }
 
+// ── Several tags per event (founder, 9 Dec 2026) ───────────────────────────
+// An event is ONE thing to LOOK at and can be SEVERAL things to FIND. The MAIN
+// tag is the one `category` encodes and it decides how the night looks, so
+// "special events still taking the precedence"; the extras only add the night
+// to another filter listing.
+//
+// Why this exists: before today picking SPECIALS on a pool night rewrote the
+// category and that was the whole story, so CUE KILLER NIGHT and CUE 9 BALL
+// NIGHT dropped off /pool altogether — posters, prices and all — and the
+// booking would have failed at the final step. The extras are kept in
+// `events.tags`, MAIN first.
+function tagsToStore(main: TagKey, extras: readonly TagKey[]): string[] {
+  return [main, ...TAG_KEYS.filter((t) => t !== main && extras.includes(t))];
+}
+
+// The extras an existing row carries, main tag excluded. An older row with no
+// tags at all simply has none.
+function extrasOf(
+  tags: readonly string[] | null | undefined,
+  main: TagKey,
+): TagKey[] {
+  const have = new Set((tags ?? []).map((t) => String(t).toUpperCase()));
+  return TAG_KEYS.filter((t) => t !== main && have.has(t));
+}
+
+// Every tag a row is findable under — its category's tag plus whatever extras
+// it stores. Used by the admin list filter so it agrees with /events.
+function tagsOf(e: DbEvent): TagKey[] {
+  const main = tagForCategory(e.category);
+  return [main, ...extrasOf(e.tags, main)];
+}
+
+// The tag control: one MAIN tag (how it looks) plus "also list under" for the
+// rest. Changing the main tag keeps the old one as an extra — that is exactly
+// the case that bit us, a doubles comp turned into a special that should still
+// sit on the pool schedule.
+function TagChoice({
+  category,
+  onCategory,
+  extras,
+  onExtras,
+  selectCls,
+}: {
+  category: EventCategory;
+  onCategory: (c: EventCategory) => void;
+  extras: readonly TagKey[];
+  onExtras: (t: TagKey[]) => void;
+  selectCls: string;
+}) {
+  const main = tagForCategory(category);
+  return (
+    <div className="space-y-2.5">
+      <select
+        value={main}
+        onChange={(e) => {
+          const picked = e.target.value as TagKey;
+          if (picked === main) return;
+          onCategory(categoryForPickedTag(picked, category));
+          onExtras(
+            TAG_KEYS.filter(
+              (t) => t !== picked && (t === main || extras.includes(t)),
+            ),
+          );
+        }}
+        className={selectCls}
+      >
+        {TAG_KEYS.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+      <div>
+        <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-cream/50">
+          Also list under
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {TAG_KEYS.filter((t) => t !== main).map((t) => {
+            const on = extras.includes(t);
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() =>
+                  onExtras(
+                    on
+                      ? extras.filter((x) => x !== t)
+                      : TAG_KEYS.filter((x) => x === t || extras.includes(x)),
+                  )
+                }
+                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider transition ${
+                  on
+                    ? "border-plonkTeal bg-plonkTeal/20 text-cream"
+                    : "border-cream/15 bg-ink/40 text-cream/55 hover:border-cream/30 hover:text-cream/80"
+                }`}
+              >
+                {on ? "✓ " : ""}
+                {t}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1.5 text-[11px] leading-snug text-cream/45">
+          <strong className="text-cream/70">{main}</strong> is how the night
+          looks — its poster, its colour, its badge. Anything ticked here just
+          adds it to that filter as well, so a special that is also POOL keeps
+          its place on the pool schedule.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 const RECURRENCE_OPTIONS: { value: RecurrenceType; label: string }[] = [
   { value: "none", label: "One-off (no repeat)" },
   { value: "weekly", label: "Repeats weekly" },
@@ -351,6 +464,8 @@ export default function EventsAdminClient() {
   const [ticketPrice, setTicketPrice] = useState<string>("");
   const [showPicker, setShowPicker] = useState(false);
   const [category, setCategory] = useState<EventCategory>("dj_night");
+  // Extra tags beyond the main one — see TagChoice.
+  const [extraTags, setExtraTags] = useState<TagKey[]>([]);
   // Subcategory drives the FILTER CHIPS on the public /events calendar
   // (EVENT_TYPES: DJ Night, Match Day, Pool Night, Food Night, Deals,
   // Special Event). Blank = no subcategory tag, event still shows on
@@ -431,6 +546,7 @@ export default function EventsAdminClient() {
     setPosterDayLabel("");
     setTicketPrice("");
     setCategory("dj_night");
+    setExtraTags([]);
     setSubcategory("");
     setEventDate(todayIso());
     setStartTime("19:00");
@@ -513,7 +629,10 @@ export default function EventsAdminClient() {
     const byCategory =
       categoryFilter.size === 0
         ? notShadow
-        : notShadow.filter((e) => categoryFilter.has(tagForCategory(e.category)));
+        : // Matches on ANY tag the night carries, not just its main one, so
+          // the admin list finds a POOL-tagged special exactly where /events
+          // and /pool now do.
+          notShadow.filter((e) => tagsOf(e).some((t) => categoryFilter.has(t)));
     // 2) Then the live search.
     const searched = q
       ? byCategory.filter((e) => {
@@ -654,6 +773,7 @@ export default function EventsAdminClient() {
           poster_day_label: posterDayLabel || null,
           ticket_price: ticketPrice ? Number(ticketPrice) : null,
           category,
+          tags: tagsToStore(tagForCategory(category), extraTags),
           subcategory: subcategory || null,
           event_date: d,
           start_time: startTime || null,
@@ -730,6 +850,7 @@ export default function EventsAdminClient() {
         poster_recipe: event.poster_recipe ?? null,
         ticket_price: event.ticket_price ?? null,
         category: event.category,
+        tags: tagsOf(event),
         subcategory: event.subcategory,
         event_date: event.event_date,
         start_time: event.start_time,
@@ -1075,21 +1196,13 @@ export default function EventsAdminClient() {
           {/* Category + visibility */}
           <Section title="Tag + where to show it">
             <Field label="Tag">
-              <select
-                value={tagForCategory(category)}
-                onChange={(e) =>
-                  setCategory(
-                    categoryForPickedTag(e.target.value as TagKey, category),
-                  )
-                }
-                className={inputCls}
-              >
-                {TAG_KEYS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+              <TagChoice
+                category={category}
+                onCategory={setCategory}
+                extras={extraTags}
+                onExtras={setExtraTags}
+                selectCls={inputCls}
+              />
             </Field>
             <Field label="Visibility">
               <div className="space-y-2">
@@ -1533,7 +1646,7 @@ export default function EventsAdminClient() {
                       <div className="text-xs text-cream/55">
                         {formatDate(e.event_date)}
                         {e.start_time ? ` · ${e.start_time.slice(0, 5)}` : ""} ·{" "}
-                        {tagForCategory(e.category)}
+                        {tagsOf(e).join(" + ")}
                         {ticketsForEv.length > 0 && (
                           <>
                             {" · "}
@@ -1796,6 +1909,10 @@ function EditEventModal({
   // online must be re-taggable, e.g. VAMOS BRAZIL went up as DJ and needed
   // flipping to a Deal). Categories ARE the tags; see TAG_KEYS.
   const [category, setCategory] = useState<EventCategory>(event.category);
+  // …and a night can now carry MORE than one of the five (see TagChoice).
+  const [extraTags, setExtraTags] = useState<TagKey[]>(
+    extrasOf(event.tags, tagForCategory(event.category)),
+  );
   // Subcategory is retired as an input (events are tagged by category now); the
   // existing value is preserved on save, and still feeds isDealEvent.
   const [subcategory] = useState<string>(event.subcategory ?? "");
@@ -1933,6 +2050,7 @@ function EditEventModal({
       const patch: Partial<NewEvent> = {
         name: name.trim(),
         category,
+        tags: tagsToStore(tagForCategory(category), extraTags),
         description: description.trim() || null,
         external_link: externalLink.trim() || null,
         event_date: eventDate,
@@ -2016,6 +2134,9 @@ function EditEventModal({
             poster_day_label: posterDayLabel || null,
             ticket_price: ticketPrice ? Number(ticketPrice) : null,
             category: event.category,
+            // Kept in step with the category on the line above, so a new
+            // occurrence is findable exactly where its siblings are.
+            tags: tagsOf(event),
             subcategory: subcategory || null,
             event_date: dates[i],
             start_time: startTime || null,
@@ -2226,21 +2347,13 @@ function EditEventModal({
           </ModalField>
 
           <ModalField label="Tag">
-            <select
-              value={tagForCategory(category)}
-              onChange={(ev) =>
-                setCategory(
-                  categoryForPickedTag(ev.target.value as TagKey, category),
-                )
-              }
-              className={modalInputCls}
-            >
-              {TAG_KEYS.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+            <TagChoice
+              category={category}
+              onCategory={setCategory}
+              extras={extraTags}
+              onExtras={setExtraTags}
+              selectCls={modalInputCls}
+            />
           </ModalField>
 
           <div className="grid gap-4 sm:grid-cols-3">
