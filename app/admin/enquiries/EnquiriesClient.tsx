@@ -352,14 +352,14 @@ function buildBrief(e: Enquiry): string {
 // glance.
 const STATUS_STYLE: Record<EnquiryStatus, string> = {
   new: "border-sky-500/60 text-sky-300",
-  pencilled: "border-plonkYellow/60 text-plonkYellow",
+  pencilled: "border-amber-400/60 text-amber-300",
   confirmed: "border-emerald-500/60 text-emerald-400",
   lost: "border-red-500/55 text-red-400",
 };
 
 const STATUS_HEAD: Record<EnquiryStatus, { text: string; dot: string }> = {
   new: { text: "text-sky-300", dot: "bg-sky-400" },
-  pencilled: { text: "text-plonkYellow", dot: "bg-plonkYellow" },
+  pencilled: { text: "text-amber-300", dot: "bg-amber-400" },
   confirmed: { text: "text-emerald-400", dot: "bg-emerald-400" },
   lost: { text: "text-red-400", dot: "bg-red-500" },
 };
@@ -367,7 +367,7 @@ const STATUS_HEAD: Record<EnquiryStatus, { text: string; dot: string }> = {
 // Active-pill styling for the drawer stage mover, matching STATUS_HEAD.
 const STATUS_PILL_ACTIVE: Record<EnquiryStatus, string> = {
   new: "border-sky-400 bg-sky-500/15 text-sky-300",
-  pencilled: "border-plonkYellow bg-plonkYellow/15 text-plonkYellow",
+  pencilled: "border-amber-400 bg-amber-400/15 text-amber-300",
   confirmed: "border-emerald-400 bg-emerald-500/15 text-emerald-400",
   lost: "border-red-500 bg-red-500/15 text-red-400",
 };
