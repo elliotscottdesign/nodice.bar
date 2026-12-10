@@ -528,45 +528,104 @@ export async function createEnquiryPaymentLink(
   });
 }
 
-// A single pickable option from the live party-planner config (the same source
-// the public /xmas + kids builders read, edited in the office Xmas editor).
-// `category` is "drinks" (per-head, has a per-head quantity) or "entertainment"
-// (per-head flat, e.g. the gaming pack = golf · tokens · pool · darts). `price`
-// is in whole pounds per head.
+// A pickable product in the CRM party builder. `price` is £ PER HEAD. When
+// `perHead` is true the office sets a count per guest (e.g. 2 drinks each →
+// price × count × guests); when false it's one-per-head (price × guests).
 export type PartyOption = {
   id: string;
   name: string;
   price: number;
   desc: string;
-  qty: boolean;
-  category: string;
+  perHead: boolean;
+};
+// Food / Drinks / Entertainment — the three sections the office picks from.
+export type PartySections = {
+  food: PartyOption[];
+  drinks: PartyOption[];
+  entertainment: PartyOption[];
 };
 
-// Pull the live drinks + entertainment options straight from the party-planner
-// config (xmas-packages edge fn, action:"get"), so the CRM builder always
-// matches what the office last set. Returns [] if unreachable — the builder's
-// custom rows still let the office price a bespoke package by hand.
-export async function loadPartyPackageOptions(): Promise<PartyOption[]> {
+// The public /xmas builder's defaults — shown until the live config loads, or if
+// it's empty/unreachable, so the CRM builder is never blank (mirrors the public
+// builder's FALLBACK_DRINKS / FALLBACK_GAMES).
+const FALLBACK_DRINKS: PartyOption[] = [
+  { id: "house_drink", name: "House drink", price: 8, desc: "Pint / single & mix / wine / softs", perHead: true },
+  { id: "xmas_cocktail", name: "Cocktail", price: 12, desc: "From the seasonal menu", perHead: true },
+  { id: "open_bar", name: "Open bar (house drinks)", price: 70, desc: "", perHead: false },
+];
+const FALLBACK_GAMES: PartyOption[] = [
+  { id: "gaming_pack", name: "Gaming pack", price: 12, desc: "Golf · tokens · pool · darts · ping pong", perHead: false },
+  { id: "bingo", name: "Bingo", price: 5, desc: "5 cards each", perHead: false },
+  { id: "treasure_hunt", name: "Treasure hunt", price: 10, desc: "", perHead: false },
+  { id: "karaoke", name: "Karaoke", price: 10, desc: "", perHead: false },
+];
+
+// Load all three sections LIVE: drinks + entertainment from the office Xmas
+// Packages editor (xmas-packages fn), food from the On A Roll Xmas menu (menu
+// fn, getXmasMenu) — the exact same sources the public builder uses, so a price
+// changed there flows straight into the CRM. Falls back to the public defaults
+// for drinks/entertainment; food has no fallback (may legitimately be empty).
+export async function loadPartyBuilderSections(): Promise<PartySections> {
+  let drinks = FALLBACK_DRINKS;
+  let entertainment = FALLBACK_GAMES;
   try {
     const j = await callEdge<{ data?: { options?: Record<string, unknown>[] } }>(
       "xmas-packages",
       { action: "get" },
     );
-    const opts = Array.isArray(j?.data?.options) ? j.data!.options! : [];
-    return opts
-      .filter((o) => o && !o.note)
-      .map((o) => ({
-        id: String(o.id ?? ""),
-        name: String(o.name ?? ""),
-        price: Number(o.price) || 0,
-        desc: String(o.desc ?? ""),
-        qty: !!o.qty,
-        category: String(o.category ?? ""),
-      }))
-      .filter((o) => o.id && o.name);
+    const opts = (Array.isArray(j?.data?.options) ? j.data!.options! : []).filter(
+      (o) => o && !o.note,
+    );
+    const map = (o: Record<string, unknown>): PartyOption => ({
+      id: String(o.id ?? ""),
+      name: String(o.name ?? ""),
+      price: Number(o.price) || 0,
+      desc: String(o.desc ?? ""),
+      perHead: !!o.qty,
+    });
+    const d = opts.filter((o) => o.category === "drinks").map(map).filter((o) => o.id && o.name);
+    const e = opts.filter((o) => o.category === "entertainment").map(map).filter((o) => o.id && o.name);
+    if (d.length) drinks = d;
+    if (e.length) entertainment = e;
   } catch {
-    return [];
+    // keep fallbacks
   }
+
+  let food: PartyOption[] = [];
+  try {
+    const j = await callEdge<{
+      doc?: { packages?: Record<string, unknown>[]; items?: Record<string, unknown>[] };
+    }>("menu", { action: "getXmasMenu" });
+    const doc = j?.doc || {};
+    const pkgs = Array.isArray(doc.packages) ? doc.packages : [];
+    food = pkgs
+      .filter((p) => p?.name)
+      .map((p) => ({
+        id: `food_${String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")}`,
+        name: String(p.name),
+        price: Number(p.pricePerHead) || 0,
+        desc: String(p.blurb ?? ""),
+        perHead: false,
+      }));
+    // Standalone items (cheese board, cake) priced by their per-head sellOverride.
+    const items = Array.isArray(doc.items) ? doc.items : [];
+    for (const re of [/camembert|cheese|charcuterie|baguette/i, /cake/i]) {
+      const it = items.find((x) => re.test(String(x?.name ?? "")));
+      if (it)
+        food.push({
+          id: `food_item_${String(it.id)}`,
+          name: String(it.name ?? ""),
+          price: Number(it.sellOverride) || 0,
+          desc: String(it.desc ?? ""),
+          perHead: false,
+        });
+    }
+    food = food.filter((f) => f.name && f.price > 0);
+  } catch {
+    // food stays empty
+  }
+
+  return { food, drinks, entertainment };
 }
 
 // The Gmail scanner's last heartbeat (UTC ISO string), or null if it has never

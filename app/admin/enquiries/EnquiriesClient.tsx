@@ -75,8 +75,9 @@ import {
   type DayAvailability,
   createEnquiryPaymentLink,
   type PayLineItem,
-  loadPartyPackageOptions,
+  loadPartyBuilderSections,
   type PartyOption,
+  type PartySections,
   createEnquiryBooking,
   type NewBooking,
   sendEnquiryEmail,
@@ -3186,11 +3187,11 @@ function PosterSection({
 //  • Email: one-click branded email to the client (summary link + pay link).
 //  • Kitchen/bar pre-event brief (copy/print).
 //  • Shareable client summary link.
-// Party-package builder — reads the LIVE planner config (house drink, gaming
-// pack = golf · tokens · pool · darts, etc.) and turns a pick-and-count basket
-// into ONE combined Stripe link with a line per item. Everything per head × the
-// guest count; custom rows cover anything bespoke. Edit the planner options in
-// the office Xmas editor and this stays in step.
+// Party-package builder — three sections (Food · Drinks · Entertainment) read
+// LIVE from the planner sources (xmas-packages + On A Roll Xmas menu, with the
+// public builder's fallbacks so it's never blank), priced per head × guests,
+// plus custom rows. There's also a straight "flat total" path that bypasses the
+// basket. Builds ONE Stripe link and stamps it on the enquiry.
 function PartyPackageBuilder({
   enquiry,
   onReload,
@@ -3199,48 +3200,44 @@ function PartyPackageBuilder({
   onReload: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const [opts, setOpts] = useState<PartyOption[] | null>(null);
+  const [sections, setSections] = useState<PartySections | null>(null);
   const [guests, setGuests] = useState(
     enquiry.party_size ? String(enquiry.party_size) : "",
   );
-  // Per-option count: drinks = drinks-per-head; entertainment = 0/1 (on/off).
   const [picks, setPicks] = useState<Record<string, number>>({});
   const [custom, setCustom] = useState<
     { id: number; name: string; price: string; qty: string }[]
   >([]);
+  const [flatStr, setFlatStr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [flatBusy, setFlatBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    if (open && opts === null) {
-      loadPartyPackageOptions()
-        .then(setOpts)
-        .catch(() => setOpts([]));
+    if (open && sections === null) {
+      loadPartyBuilderSections()
+        .then(setSections)
+        .catch(() => setSections({ food: [], drinks: [], entertainment: [] }));
     }
-  }, [open, opts]);
+  }, [open, sections]);
 
   const g = Math.max(0, Math.round(Number(guests) || 0));
-  const drinks = (opts || []).filter((o) => o.category === "drinks");
-  const games = (opts || []).filter((o) => o.category === "entertainment");
+  const money = (p: number) => `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
 
+  const allItems = sections
+    ? [...sections.food, ...sections.drinks, ...sections.entertainment]
+    : [];
   const lineItems: PayLineItem[] = [];
-  for (const o of drinks) {
-    const per = picks[o.id] || 0;
-    if (per > 0 && g > 0)
-      lineItems.push({
-        name: `${o.name} (×${per} per head)`,
-        amount_pence: Math.round(o.price * 100),
-        quantity: per * g,
-      });
-  }
-  for (const o of games) {
-    if ((picks[o.id] || 0) > 0 && g > 0)
-      lineItems.push({
-        name: `${o.name} (${g} guests)`,
-        amount_pence: Math.round(o.price * 100),
-        quantity: g,
-      });
+  for (const o of allItems) {
+    const n = picks[o.id] || 0;
+    if (n <= 0 || g <= 0) continue;
+    const quantity = o.perHead ? n * g : g;
+    lineItems.push({
+      name: o.perHead ? `${o.name} (×${n}/head)` : `${o.name} (${g} guests)`,
+      amount_pence: Math.round(o.price * 100),
+      quantity,
+    });
   }
   for (const c of custom) {
     const p = Number(c.price);
@@ -3258,18 +3255,15 @@ function PartyPackageBuilder({
   );
 
   function setPer(id: string, delta: number) {
-    setPicks((prev) => {
-      const next = Math.max(0, (prev[id] || 0) + delta);
-      return { ...prev, [id]: next };
-    });
+    setPicks((prev) => ({ ...prev, [id]: Math.max(0, (prev[id] || 0) + delta) }));
   }
   function toggle(id: string) {
     setPicks((prev) => ({ ...prev, [id]: prev[id] ? 0 : 1 }));
   }
 
-  async function create() {
+  async function createBasket() {
     if (!lineItems.length) {
-      setErr("Pick at least one item, and set the guest count.");
+      setErr("Pick at least one product and set the guest count.");
       return;
     }
     if (totalPence < 100) {
@@ -3295,8 +3289,103 @@ function PartyPackageBuilder({
     }
   }
 
-  const money = (p: number) =>
-    `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
+  async function createFlat() {
+    const pounds = Number(flatStr);
+    if (!Number.isFinite(pounds) || pounds < 1) {
+      setErr("Enter a flat total of at least £1.");
+      return;
+    }
+    setFlatBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await createEnquiryPaymentLink(
+        enquiry.id,
+        Math.round(pounds * 100),
+        enquiry.event_type || undefined,
+      );
+      setFlatStr("");
+      setMsg("Flat-total pay link ready — it's in the payment box above, to send.");
+      await onReload();
+    } catch (e) {
+      setErr(describe(e, "Couldn't create the payment link."));
+    } finally {
+      setFlatBusy(false);
+    }
+  }
+
+  const renderSection = (
+    title: string,
+    items: PartyOption[],
+    emptyNote: string,
+  ) => (
+    <div className="space-y-1.5">
+      <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+        {title}
+      </p>
+      {items.length === 0 ? (
+        <p className="text-[11px] text-cream/40">{emptyNote}</p>
+      ) : (
+        items.map((o) =>
+          o.perHead ? (
+            <div
+              key={o.id}
+              className="flex items-center justify-between gap-2"
+            >
+              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                {o.name}{" "}
+                <span className="text-cream/45">
+                  {money(Math.round(o.price * 100))}/head
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPer(o.id, -1)}
+                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                >
+                  −
+                </button>
+                <span className="w-5 text-center text-sm text-cream">
+                  {picks[o.id] || 0}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPer(o.id, 1)}
+                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => toggle(o.id)}
+              className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition ${
+                (picks[o.id] || 0) > 0
+                  ? "border-plonkTeal/60 bg-plonkTeal/15"
+                  : "border-cream/15 hover:bg-cream/5"
+              }`}
+            >
+              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                {o.name}{" "}
+                <span className="text-cream/45">
+                  {money(Math.round(o.price * 100))}/head
+                </span>
+              </span>
+              <span
+                className={`shrink-0 text-[11px] font-bold ${(picks[o.id] || 0) > 0 ? "text-plonkTeal" : "text-cream/40"}`}
+              >
+                {(picks[o.id] || 0) > 0 ? "Added ✓" : "Add"}
+              </span>
+            </button>
+          ),
+        )
+      )}
+    </div>
+  );
 
   return (
     <div className="rounded-lg border border-plonkTeal/25 bg-plonkTeal/[0.04]">
@@ -3309,7 +3398,7 @@ function PartyPackageBuilder({
           🎉 Build a party package
         </span>
         <span className="text-[11px] text-cream/50">
-          {open ? "▾" : "▸"} live planner prices
+          {open ? "▾" : "▸"} food · drinks · entertainment
         </span>
       </button>
 
@@ -3332,100 +3421,30 @@ function PartyPackageBuilder({
             </span>
           </div>
 
-          {opts === null ? (
+          {sections === null ? (
             <p className="text-[11px] text-cream/50">Loading live options…</p>
           ) : (
             <>
-              {drinks.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
-                    Drinks (per head)
-                  </p>
-                  {drinks.map((o) => (
-                    <div
-                      key={o.id}
-                      className="flex items-center justify-between gap-2"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
-                        {o.name}{" "}
-                        <span className="text-cream/45">
-                          {money(Math.round(o.price * 100))}/head
-                        </span>
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setPer(o.id, -1)}
-                          className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-                        >
-                          −
-                        </button>
-                        <span className="w-5 text-center text-sm text-cream">
-                          {picks[o.id] || 0}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPer(o.id, 1)}
-                          className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+              {renderSection(
+                "🍔 Food (per head)",
+                sections.food,
+                "No food packages published in the On A Roll Xmas menu — add one as a custom row below.",
               )}
-
-              {games.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
-                    Games &amp; entertainment (per head)
-                  </p>
-                  {games.map((o) => {
-                    const on = (picks[o.id] || 0) > 0;
-                    return (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => toggle(o.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition ${
-                          on
-                            ? "border-plonkTeal/60 bg-plonkTeal/15"
-                            : "border-cream/15 hover:bg-cream/5"
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
-                          {o.name}{" "}
-                          <span className="text-cream/45">
-                            {money(Math.round(o.price * 100))}/head
-                          </span>
-                        </span>
-                        <span
-                          className={`shrink-0 text-[11px] font-bold ${on ? "text-plonkTeal" : "text-cream/40"}`}
-                        >
-                          {on ? "Added ✓" : "Add"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {opts.length === 0 && (
-                <p className="text-[11px] text-cream/50">
-                  Couldn&apos;t reach the live planner options — add the package
-                  as custom rows below.
-                </p>
+              {renderSection("🍸 Drinks (per head)", sections.drinks, "None set.")}
+              {renderSection(
+                "🎯 Games & entertainment (per head)",
+                sections.entertainment,
+                "None set.",
               )}
             </>
           )}
 
-          {/* Custom rows — anything bespoke (separate golf/tokens, food, etc.) */}
+          {/* Custom rows — anything bespoke (separate golf/tokens, deposit, etc.) */}
           <div className="space-y-1.5">
             <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
               Custom rows
             </p>
-            {custom.map((c, i) => (
+            {custom.map((c) => (
               <div key={c.id} className="flex items-center gap-1.5">
                 <input
                   value={c.name}
@@ -3497,7 +3516,7 @@ function PartyPackageBuilder({
             </button>
           </div>
 
-          {/* Running total + create */}
+          {/* Running total */}
           {lineItems.length > 0 && (
             <div className="space-y-1 rounded-md border border-cream/10 bg-ink/60 p-2 text-[11px] text-cream/70">
               {lineItems.map((l, i) => (
@@ -3518,7 +3537,7 @@ function PartyPackageBuilder({
 
           <button
             type="button"
-            onClick={create}
+            onClick={createBasket}
             disabled={busy || !lineItems.length}
             className="w-full rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
           >
@@ -3526,12 +3545,39 @@ function PartyPackageBuilder({
               ? "Creating…"
               : lineItems.length
                 ? `Create combined link — ${money(totalPence)}`
-                : "Pick items to build a package"}
+                : "Pick products to build a package"}
           </button>
+
+          {/* Bypass — just set a flat total (works even when a link exists) */}
+          <div className="flex items-center gap-2 border-t border-cream/10 pt-3">
+            <span className="shrink-0 text-[10px] font-bold uppercase tracking-widest text-cream/45">
+              or flat total
+            </span>
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-cream/50">
+                £
+              </span>
+              <input
+                value={flatStr}
+                onChange={(e) => setFlatStr(e.target.value)}
+                inputMode="decimal"
+                placeholder="one total, no breakdown"
+                className="w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={createFlat}
+              disabled={flatBusy}
+              className="shrink-0 rounded-full border border-plonkTeal/60 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/15 disabled:opacity-40"
+            >
+              {flatBusy ? "…" : "Set total"}
+            </button>
+          </div>
+
           <p className="text-[10px] text-cream/40">
-            Makes one Stripe link for the whole basket and stamps it on this
-            enquiry — then send it with “Send client email”. Overwrites any
-            existing link on this enquiry.
+            Makes one Stripe link and stamps it on this enquiry — then send it with
+            “Send client email”. Overwrites any existing link on this enquiry.
           </p>
         </div>
       )}
