@@ -51,6 +51,7 @@ async function createEventFromEnquiry(e: Enquiry): Promise<string> {
 }
 import {
   loadEnquiries,
+  loadScannerHeartbeat,
   loadEnquiryActivity,
   loadEnquiryById,
   archiveEnquiry,
@@ -398,6 +399,72 @@ const EMPTY = {
   source: "bar_staff" as EnquirySource,
 };
 
+function syncAgo(ms: number): string {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+// Live "is the Gmail→CRM scanner alive?" light. Polls the scanner heartbeat
+// (every run stamps it) every 60s; green when it ran recently, amber if it's
+// gone quiet > 15 min (the scanner pings every ~5 min) or has never pinged.
+function SyncStatusChip() {
+  const [lastRun, setLastRun] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      loadScannerHeartbeat()
+        .then((v) => {
+          if (alive) {
+            setLastRun(v);
+            setLoaded(true);
+          }
+        })
+        .catch(() => {});
+    load();
+    const poll = setInterval(load, 60_000);
+    const tick = setInterval(() => {
+      if (alive) setNow(Date.now());
+    }, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+  }, []);
+
+  if (!loaded) return null;
+  const ms = lastRun ? now - new Date(lastRun).getTime() : null;
+  const stale = ms === null || ms > 15 * 60 * 1000;
+  const label =
+    ms === null ? "Email sync — awaiting first run" : `Email synced ${syncAgo(ms)}`;
+  return (
+    <span
+      title={
+        lastRun
+          ? `Gmail scanner last ran ${new Date(lastRun).toLocaleString("en-GB")}`
+          : "The Gmail scanner hasn't pinged yet — paste + run the updated script to light this up."
+      }
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${
+        stale
+          ? "border-amber-400/50 text-amber-300"
+          : "border-emerald-500/50 text-emerald-400"
+      }`}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "bg-emerald-400"}`}
+      />
+      {label}
+    </span>
+  );
+}
+
 export default function EnquiriesClient() {
   const [enquiries, setEnquiries] = useState<Enquiry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -716,7 +783,10 @@ export default function EnquiriesClient() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-3xl">Enquiries</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-3xl">Enquiries</h1>
+            <SyncStatusChip />
+          </div>
           <Hint>
             <p className="mt-1 max-w-2xl text-xs text-cream/55">
               Every lead in one place. <b className="text-cream/75">New</b> = just

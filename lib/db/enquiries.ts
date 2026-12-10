@@ -568,6 +568,21 @@ export async function loadPartyPackageOptions(): Promise<PartyOption[]> {
   }
 }
 
+// The Gmail scanner's last heartbeat (UTC ISO string), or null if it has never
+// pinged (founder hasn't pasted/run the updated scanner yet). Open read path on
+// enquiry-sent-sync — powers the "Last synced" chip on the CRM board.
+export async function loadScannerHeartbeat(): Promise<string | null> {
+  try {
+    const j = await callEdge<{ last_run?: string | null }>(
+      "enquiry-sent-sync",
+      { read_heartbeat: true },
+    );
+    return j?.last_run ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Email the client their summary (+ pay link if one exists). Office-initiated.
 export async function sendEnquiryEmail(
   enquiryId: string,
