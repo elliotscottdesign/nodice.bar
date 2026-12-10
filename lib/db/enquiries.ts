@@ -620,11 +620,43 @@ export async function loadPartyBuilderSections(): Promise<PartySections> {
           perHead: false,
         });
     }
-    food = food.filter((f) => f.name && f.price > 0);
   } catch {
-    // food stays empty
+    // packages stay empty
   }
 
+  // Also offer the normal à la carte food (Rolls / Sides — burgers, halloumi
+  // roll, chips, padrons, spring rolls…) so the office can build a bespoke
+  // per-head food spend, not just the set packages. getMenu is the same live
+  // source as the public /bar menu; non-archived priced items, per-head steppers.
+  try {
+    const j = await callEdge<{ sections?: Record<string, unknown>[] }>("menu", {
+      action: "getMenu",
+    });
+    const secs = Array.isArray(j?.sections) ? j.sections : [];
+    const seen = new Set(food.map((f) => f.name.toLowerCase()));
+    for (const s of secs) {
+      const sec = s as { archived?: boolean; items?: Record<string, unknown>[] };
+      if (!sec || sec.archived) continue;
+      for (const it of Array.isArray(sec.items) ? sec.items : []) {
+        const name = String(it?.name ?? "").trim();
+        const pence = Number(it?.sell_pence) || 0;
+        if (!name || it?.archived || pence <= 0) continue;
+        if (seen.has(name.toLowerCase())) continue;
+        seen.add(name.toLowerCase());
+        food.push({
+          id: `menu_${String(it.id ?? name)}`,
+          name,
+          price: pence / 100,
+          desc: String(it?.desc ?? ""),
+          perHead: true,
+        });
+      }
+    }
+  } catch {
+    // à la carte optional
+  }
+
+  food = food.filter((f) => f.name && f.price > 0);
   return { food, drinks, entertainment };
 }
 
