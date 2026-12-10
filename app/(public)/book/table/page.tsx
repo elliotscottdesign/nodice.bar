@@ -796,34 +796,9 @@ function TableBookingPageInner() {
                       </button>
                     );
                   })}
-                  {/* All night — keep the table from your start time
-                      until close (or until an event cutoff). */}
-                  {(() => {
-                    const fits = slots.length > 0 || allNight;
-                    return (
-                      <button
-                        type="button"
-                        disabled={!fits}
-                        onClick={() => setAllNight(true)}
-                        className={`rounded-xl border px-4 py-3 text-left transition ${
-                          !fits
-                            ? "cursor-not-allowed border-cream/10 bg-ink/20 opacity-50"
-                            : allNight
-                              ? "border-plonkPink bg-plonkPink/10"
-                              : "border-cream/15 bg-ink/40 hover:border-cream/40"
-                        }`}
-                      >
-                        <div className="text-base font-bold text-cream">
-                          🌙 All night
-                        </div>
-                        <div className="mt-0.5 text-xs uppercase tracking-widest text-cream/55">
-                          {allNight && time
-                            ? `${time} till close`
-                            : "yours till close"}
-                        </div>
-                      </button>
-                    );
-                  })()}
+                  {/* "All night" option removed (founder, 10 Dec 2026): the
+                      max table time offered to customers is 120 min, so the
+                      only choices are the capped duration pills above. */}
                 </div>
               </FormSection>
             )}
