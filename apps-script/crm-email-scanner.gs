@@ -10,9 +10,11 @@
  * It is deliberately careful:
  *  - It ALSO checks the Spam folder, and rescues a genuine enquiry back into
  *    the inbox (Google sometimes mis-files real ones there).
- *  - It reads the SENT folder too, so a reply typed straight into Gmail shows
- *    up on the enquiry's thread in the CRM (not just replies sent from the CRM).
- *  - It IGNORES your own replies (anything sent from your own addresses).
+ *  - It syncs the FULL conversation onto each enquiry's thread: staff replies
+ *    typed straight into Gmail (incl. a reply from elliot@ CC'd to info@) AND
+ *    the customer's follow-up emails — not just the very first message.
+ *  - When CREATING a new enquiry it ignores your own replies (your addresses);
+ *    for the thread sync your replies are logged as outbound, theirs as inbound.
  *  - It handles FORWARDED enquiries (Fwd: ...) by pulling the real
  *    enquirer's name/email out of the forwarded text.
  *  - It skips automated / bulk / no-reply senders and promo/social tabs.
@@ -30,7 +32,8 @@
 
 // ---- CONFIG ----------------------------------------------------------
 var ENDPOINT = "https://rntcujcpsozvuxvmlejv.supabase.co/functions/v1/email-enquiry";
-// Where Sent-folder replies are logged back onto the CRM thread.
+// Where thread messages (staff replies + customer follow-ups) are appended onto
+// the CRM thread. Matched to an enquiry by Gmail thread, deduped server-side.
 var SENT_ENDPOINT = "https://rntcujcpsozvuxvmlejv.supabase.co/functions/v1/enquiry-sent-sync";
 // Public anon key (safe to embed — same key the website uses).
 var ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJudGN1amNwc296dnV4dm1sZWp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA0Nzk0MDIsImV4cCI6MjA5NjA1NTQwMn0.cUMy2GWme7quwDKns_sXq8OY-9SqWaIuZqhYSz3ZwrY";
@@ -38,8 +41,19 @@ var ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 var APP_TAG = "nodice-crm-scanner";
 
 var LABEL_NAME = "CRM Logged";
-var LOOKBACK = "newer_than:3d"; // how far back each run looks
+var LOOKBACK = "newer_than:3d"; // how far back each run looks (new enquiries)
 var MAX_THREADS = 50;           // safety cap per run
+
+// Thread sync (the FULL back-and-forth: staff replies + customer follow-ups).
+// Each run re-reads recent conversations and appends any message the CRM hasn't
+// logged yet. The server matches by Gmail thread and dedupes, so re-reading is
+// cheap and safe.
+var SYNC_LOOKBACK = "newer_than:21d"; // active conversations
+var MAX_SYNC_THREADS = 60;            // safety cap per run
+// One-off backfill (run backfillThreads() once from the editor) looks back
+// further so existing threads fill in. It self-continues until done.
+var BACKFILL_LOOKBACK = "newer_than:180d";
+var BACKFILL_BATCH = 80;
 
 // YOUR OWN addresses — mail sent FROM these is never logged as an enquiry
 // (they're your replies), but a Fwd: from one of them IS read for the
@@ -110,58 +124,142 @@ function scanInbox() {
   Logger.log("Scan done for " + inbox + " — " + logged + " logged, " + skipped +
     " skipped (inbox + spam).");
 
-  scanSent();
+  syncThreads(SYNC_LOOKBACK, MAX_SYNC_THREADS);
 }
 
-// ---- SENT SCAN -------------------------------------------------------
-// Reads the Sent folder so a reply typed straight into Gmail shows up in the
-// CRM too (not just replies sent from the CRM). For each sent message we also
-// send the ids of every message in its Gmail thread, so the server can match it
-// to the exact enquiry (the one whose original email is in that thread), and
-// falls back to the recipient's email. It dedupes, so this can run every time.
-function scanSent() {
+// ---- THREAD SYNC -----------------------------------------------------
+// The whole point of the CRM thread: show the FULL conversation. For every
+// recent Gmail conversation (Sent + Inbox), this posts each message so the CRM
+// can append:
+//   • staff replies typed straight into Gmail (from one of our addresses) as
+//     OUTBOUND — including a reply you send from elliot@ and CC info@, and
+//   • the customer's follow-up emails in an existing thread as INBOUND
+//     (scanInbox only ever creates the FIRST email; follow-ups land here).
+// The server matches each message to its enquiry by the Gmail thread, dedupes by
+// message id, and never re-adds the original email — so this is safe to run
+// every time. Threads with only one message are left to scanInbox (new enquiry).
+function syncThreads(lookback, cap) {
   try {
-    var threads = GmailApp.search('in:sent newer_than:7d', 0, MAX_THREADS);
-    var items = [];
-    for (var t = 0; t < threads.length; t++) {
-      var msgs = threads[t].getMessages();
-      // Every message id in this thread — lets the CRM match the reply to the
-      // exact enquiry (whose original inbound email id is one of these), even
-      // when the customer has more than one enquiry on the board.
-      var threadMsgIds = [];
-      for (var k = 0; k < msgs.length; k++) threadMsgIds.push(msgs[k].getId());
-      for (var m = 0; m < msgs.length; m++) {
-        var msg = msgs[m];
-        var from = parseEmail_(msg.getFrom());
-        if (!isSelfAddress_((from.email || "").toLowerCase())) continue; // only our sends
-        var when = msg.getDate();
-        if (!when || (Date.now() - when.getTime()) > 7 * 24 * 3600 * 1000) continue;
-        var recips = ("" + (msg.getTo() || "")).split(",");
-        for (var r = 0; r < recips.length; r++) {
-          var to = parseEmail_(recips[r]).email;
-          if (!to || isSelfAddress_(to.toLowerCase()) || shouldSkipSender_(to)) continue;
-          items.push({
-            to_email: to,
-            gmail_message_id: msg.getId(),
-            thread_message_ids: threadMsgIds,
-            sent_at: when.toISOString(),
-            subject: msg.getSubject() || "",
-            body: (msg.getPlainBody() || "").slice(0, 4000)
-          });
-        }
-      }
-    }
-    if (!items.length) { Logger.log("Sent scan — nothing to sync."); return; }
-    var res = UrlFetchApp.fetch(SENT_ENDPOINT, {
-      method: "post",
-      contentType: "application/json",
-      headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY },
-      payload: JSON.stringify({ app: APP_TAG, items: items }),
-      muteHttpExceptions: true
-    });
-    Logger.log("Sent scan — posted " + items.length + " → " + res.getResponseCode() + " " + res.getContentText());
+    var threads = GmailApp.search('(in:inbox OR in:sent) ' + lookback, 0, cap);
+    var items = buildThreadItems_(threads);
+    if (!items.length) { Logger.log("Thread sync — nothing to append."); return 0; }
+    postThreadItems_(items, "Thread sync");
+    return items.length;
   } catch (e) {
-    Logger.log("Sent scan error: " + e);
+    Logger.log("Thread sync error: " + e);
+    return 0;
+  }
+}
+
+// Turn a set of Gmail threads into sync items (one per message in a multi-
+// message conversation). from one of our addresses => 'out', else => 'in'.
+function buildThreadItems_(threads) {
+  var items = [];
+  for (var t = 0; t < threads.length; t++) {
+    var msgs = threads[t].getMessages();
+    if (msgs.length < 2) continue; // a lone email is a new enquiry (scanInbox)
+    var threadMsgIds = [];
+    for (var k = 0; k < msgs.length; k++) threadMsgIds.push(msgs[k].getId());
+    for (var m = 0; m < msgs.length; m++) {
+      var msg = msgs[m];
+      var when = msg.getDate();
+      if (!when) continue;
+      var from = parseEmail_(msg.getFrom());
+      var fromLc = (from.email || "").toLowerCase();
+      var dir, toEmail;
+      if (isSelfAddress_(fromLc)) {
+        dir = "out";
+        toEmail = firstCustomerRecipient_(msg); // the customer (To, then Cc)
+      } else {
+        if (shouldSkipSender_(fromLc)) continue; // automated/bulk — never log
+        dir = "in";
+        toEmail = "";
+      }
+      items.push({
+        gmail_message_id: msg.getId(),
+        direction: dir,
+        from_email: fromLc,
+        to_email: toEmail,
+        thread_message_ids: threadMsgIds,
+        sent_at: when.toISOString(),
+        subject: msg.getSubject() || "",
+        body: (msg.getPlainBody() || "").slice(0, 4000)
+      });
+    }
+  }
+  return items;
+}
+
+// First recipient (To, then Cc) that is the customer — not one of our own
+// addresses and not an automated/bulk address.
+function firstCustomerRecipient_(msg) {
+  var all = ("" + (msg.getTo() || "") + "," + (msg.getCc() || "")).split(",");
+  for (var i = 0; i < all.length; i++) {
+    var e = parseEmail_(all[i]).email;
+    if (!e) continue;
+    var lc = e.toLowerCase();
+    if (isSelfAddress_(lc) || shouldSkipSender_(lc)) continue;
+    return e;
+  }
+  return "";
+}
+
+// POST a batch of items to the sync endpoint (chunked so one call never gets
+// too big). Logs the server's logged/skipped tally.
+function postThreadItems_(items, tag) {
+  var posted = 0;
+  for (var i = 0; i < items.length; i += 200) {
+    var chunk = items.slice(i, i + 200);
+    try {
+      var res = UrlFetchApp.fetch(SENT_ENDPOINT, {
+        method: "post",
+        contentType: "application/json",
+        headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY },
+        payload: JSON.stringify({ app: APP_TAG, items: chunk }),
+        muteHttpExceptions: true
+      });
+      posted += chunk.length;
+      Logger.log(tag + " — posted " + chunk.length + " → " + res.getResponseCode() + " " + res.getContentText());
+    } catch (e) {
+      Logger.log(tag + " post error: " + e);
+    }
+  }
+  return posted;
+}
+
+// ---- ONE-OFF BACKFILL ------------------------------------------------
+// Run backfillThreads() ONCE from the editor to fill in existing threads now
+// (so conversations already on the board get their full history). It looks back
+// further than the every-5-min sync and self-continues in 1-min steps until the
+// whole window is swept, then stops. Safe to re-run — the server dedupes.
+function backfillThreads() {
+  removeBackfillTriggers_();
+  PropertiesService.getScriptProperties().setProperty("backfill_cursor", "0");
+  ScriptApp.newTrigger("backfillStep").timeBased().everyMinutes(1).create();
+  Logger.log("Backfill started on " + whoAmI_() + " — will run itself until complete.");
+  backfillStep();
+}
+function backfillStep() {
+  var props = PropertiesService.getScriptProperties();
+  var cursor = parseInt(props.getProperty("backfill_cursor") || "0", 10);
+  var threads = GmailApp.search('(in:inbox OR in:sent) ' + BACKFILL_LOOKBACK, cursor, BACKFILL_BATCH);
+  if (!threads.length) {
+    removeBackfillTriggers_();
+    props.deleteProperty("backfill_cursor");
+    Logger.log("BACKFILL COMPLETE on " + whoAmI_() + " — swept " + cursor + " threads.");
+    return;
+  }
+  var items = buildThreadItems_(threads);
+  if (items.length) postThreadItems_(items, "Backfill");
+  cursor += threads.length;
+  props.setProperty("backfill_cursor", String(cursor));
+  Logger.log("Backfill step — " + threads.length + " threads (cursor " + cursor + "), " +
+    items.length + " messages posted. Continuing next minute…");
+}
+function removeBackfillTriggers_() {
+  var trs = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < trs.length; i++) {
+    if (trs[i].getHandlerFunction() === "backfillStep") ScriptApp.deleteTrigger(trs[i]);
   }
 }
 

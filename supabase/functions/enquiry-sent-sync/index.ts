@@ -1,33 +1,37 @@
 // =============================================================
-// enquiry-sent-sync — log staff's direct Gmail replies into the CRM thread
+// enquiry-sent-sync — append Gmail thread messages onto the CRM thread
 // =============================================================
 // POST /functions/v1/enquiry-sent-sync
 // Body: { app: "nodice-crm-scanner", items: [
-//   { to_email, gmail_message_id, sent_at (ISO), subject, body }
+//   { gmail_message_id, sent_at (ISO), subject, body,
+//     direction?: "in" | "out",      // default "out" (older scanners)
+//     from_email?, to_email?, thread_message_ids?: string[] }
 // ] }
 //
-// The Gmail scanner reads the Sent folder and posts recent outbound messages
-// here. For each, we find the matching enquiry and append it to the thread as an
-// outbound 'email' message — so a reply typed straight into Gmail shows up in
-// the CRM, and "Needs a reply" clears.
+// The Gmail scanner reads recent conversations (Sent + Inbox) and posts every
+// message in them here. For each we find the matching enquiry and append it to
+// its thread — so the CRM shows the FULL back-and-forth, not just the first
+// email: staff replies typed straight into Gmail (direction 'out'), AND customer
+// follow-ups that arrive in an existing thread (direction 'in').
 //
 // Matching (most accurate first):
-//  1. By Gmail THREAD — the scanner sends thread_message_ids (every message id
-//     in the Sent message's Gmail thread). The enquiry whose stored
-//     email_message_id (its original inbound email) is one of those ids is the
-//     exact enquiry this reply belongs to. This is right even when a customer
-//     has several enquiries (older scanners matched the newest by email, which
-//     could attach a reply to the wrong one).
-//  2. Fallback: the most recent enquiry for the recipient's email address (what
-//     older scanner versions send, before this field existed).
+//  1. By Gmail THREAD — the scanner sends thread_message_ids (every message id in
+//     the Gmail thread). The enquiry whose stored email_message_id (its original
+//     email) is one of those ids is the exact enquiry this message belongs to.
+//     Right even when a customer has several enquiries.
+//  2. Fallback (outbound only): the most recent enquiry for the recipient's
+//     email. Inbound is thread-only (the recipient is us, not the customer).
 //
 // Dedupe:
-//  - gmail_message_id is unique per enquiry → the same Sent message is never
-//    logged twice across scan runs.
-//  - If the CRM already logged an 'out' via='crm' within ±15 min (the reply was
-//    sent FROM the CRM, which also lands in Sent), we skip to avoid a double.
+//  - Skip a message whose gmail_message_id is already on the enquiry.
+//  - Skip the enquiry's ORIGINAL email (gmail_message_id == its email_message_id)
+//    — that one was logged when the enquiry was created.
+//  - Outbound only: if the CRM already logged an 'out' via='crm' within ±15 min
+//    (the reply was sent FROM the CRM, which also lands in Sent), skip to avoid a
+//    double, and stamp the gmail id on that CRM row.
 //
-// Guard: the fixed app tag (same as the scanner). Deploy --no-verify-jwt.
+// Idempotent, so it can run every scan. Guard: the fixed app tag. Deploy
+// --no-verify-jwt.
 // =============================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
@@ -50,15 +54,17 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persi
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Item = {
-  to_email?: string;
   gmail_message_id?: string;
   sent_at?: string;
   subject?: string;
   body?: string;
-  // Every Gmail message id in this Sent message's thread (newer scanners).
-  // Used to match the exact enquiry by its original inbound email id.
+  direction?: string; // "in" | "out" (default "out")
+  from_email?: string;
+  to_email?: string;
   thread_message_ids?: string[];
 };
+
+type Enq = { id: string; anchor: string | null };
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -71,42 +77,47 @@ Deno.serve(async (req) => {
 
   let logged = 0, skipped = 0;
   for (const it of items) {
-    const to = (it.to_email ?? "").trim().toLowerCase();
     const gid = (it.gmail_message_id ?? "").trim();
-    const sentAt = (it.sent_at ?? "").trim();
-    if (!EMAIL_RE.test(to) || !gid || !sentAt) { skipped++; continue; }
-
-    // 1. Exact match by Gmail thread: the enquiry whose original inbound email
-    //    (email_message_id) sits in this Sent message's thread.
-    let enq: { id: string } | null = null;
+    const when = (it.sent_at ?? "").trim();
+    const dir = it.direction === "in" ? "in" : "out";
+    const to = (it.to_email ?? "").trim().toLowerCase();
+    if (!gid || !when) { skipped++; continue; }
+    // Outbound needs either a thread or a recipient to match on; inbound is
+    // thread-only (its recipient is us).
     const threadIds = Array.isArray(it.thread_message_ids)
-      ? it.thread_message_ids.filter((x) => typeof x === "string" && x.trim()).slice(0, 100)
+      ? it.thread_message_ids.filter((x) => typeof x === "string" && x.trim()).slice(0, 200)
       : [];
+    if (!threadIds.length && (dir === "in" || !EMAIL_RE.test(to))) { skipped++; continue; }
+
+    // 1. Exact match by Gmail thread.
+    let enq: Enq | null = null;
     if (threadIds.length) {
       const { data: byThread } = await db
         .from("enquiries")
-        .select("id, created_at")
+        .select("id, email_message_id, created_at")
         .in("email_message_id", threadIds)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (byThread) enq = { id: byThread.id as string };
+      if (byThread) enq = { id: byThread.id as string, anchor: (byThread as { email_message_id?: string }).email_message_id ?? null };
     }
-
-    // 2. Fallback: the most recent enquiry for this customer email.
-    if (!enq) {
+    // 2. Fallback (outbound only): most recent enquiry for the recipient email.
+    if (!enq && dir === "out" && EMAIL_RE.test(to)) {
       const { data: byEmail } = await db
         .from("enquiries")
-        .select("id")
+        .select("id, email_message_id")
         .ilike("contact_email", to)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (byEmail) enq = { id: byEmail.id as string };
+      if (byEmail) enq = { id: byEmail.id as string, anchor: (byEmail as { email_message_id?: string }).email_message_id ?? null };
     }
     if (!enq) { skipped++; continue; }
 
-    // Already captured this exact Sent message?
+    // The enquiry's original email was logged at creation — never re-add it.
+    if (enq.anchor && gid === enq.anchor) { skipped++; continue; }
+
+    // Already captured this exact message on this enquiry?
     const { data: dupe } = await db
       .from("enquiry_messages")
       .select("id")
@@ -116,39 +127,46 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (dupe) { skipped++; continue; }
 
-    // Is this the CRM-sent reply landing in Sent? Skip if a via='crm' out exists
-    // within ±15 min of this send.
-    const t = new Date(sentAt).getTime();
-    const lo = new Date(t - 15 * 60 * 1000).toISOString();
-    const hi = new Date(t + 15 * 60 * 1000).toISOString();
-    const { data: crmOut } = await db
-      .from("enquiry_messages")
-      .select("id")
-      .eq("enquiry_id", enq.id)
-      .eq("direction", "out")
-      .eq("via", "crm")
-      .gte("created_at", lo)
-      .lte("created_at", hi)
-      .limit(1)
-      .maybeSingle();
-    if (crmOut) {
-      // Stamp the gmail id on the CRM row so we don't re-evaluate it next run.
-      await db.from("enquiry_messages").update({ gmail_message_id: gid }).eq("id", crmOut.id).then(() => {}, () => {});
-      skipped++;
-      continue;
+    // Outbound: is this the CRM-sent reply landing in Sent? Skip if a via='crm'
+    // out exists within ±15 min, and stamp the gmail id on it.
+    if (dir === "out") {
+      const t = new Date(when).getTime();
+      const lo = new Date(t - 15 * 60 * 1000).toISOString();
+      const hi = new Date(t + 15 * 60 * 1000).toISOString();
+      const { data: crmOut } = await db
+        .from("enquiry_messages")
+        .select("id")
+        .eq("enquiry_id", enq.id)
+        .eq("direction", "out")
+        .eq("via", "crm")
+        .gte("created_at", lo)
+        .lte("created_at", hi)
+        .limit(1)
+        .maybeSingle();
+      if (crmOut) {
+        await db.from("enquiry_messages").update({ gmail_message_id: gid }).eq("id", crmOut.id).then(() => {}, () => {});
+        skipped++;
+        continue;
+      }
     }
 
     const { error: insErr } = await db.from("enquiry_messages").insert({
       enquiry_id: enq.id,
-      direction: "out",
+      direction: dir,
       channel: "email",
       via: "email",
       gmail_message_id: gid,
       subject: (it.subject ?? "").slice(0, 300),
       body: (it.body ?? "").slice(0, 8000),
-      created_at: sentAt,
+      created_at: when,
     });
     if (insErr) { skipped++; continue; }
+
+    // Stamp last_emailed_at when WE emailed the customer, so "needs a reply"
+    // reflects the real last contact. (Best-effort.)
+    if (dir === "out") {
+      await db.from("enquiries").update({ last_emailed_at: when }).eq("id", enq.id).then(() => {}, () => {});
+    }
     logged++;
   }
 
