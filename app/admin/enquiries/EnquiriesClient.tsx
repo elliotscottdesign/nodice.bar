@@ -869,36 +869,29 @@ export default function EnquiriesClient() {
         />
       </div>
 
-      {/* Type filter — only the types present in this bucket */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setTypeFilter("all")}
-          className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
-            typeFilter === "all"
-              ? "border-cream/60 bg-cream/10 text-cream"
-              : "border-cream/15 text-cream/50 hover:border-cream/40"
-          }`}
+      {/* Type filter — dropdown of the types present in this bucket */}
+      <div className="flex items-center gap-2">
+        <label className="text-[10px] font-bold uppercase tracking-wider text-cream/50">
+          Type
+        </label>
+        <select
+          value={typeFilter}
+          onChange={(e) =>
+            setTypeFilter(e.target.value as EnquiryType | "all")
+          }
+          className="rounded-full border border-cream/20 bg-ink px-3 py-1.5 text-xs font-semibold text-cream focus:border-plonkPink focus:outline-none"
         >
-          All types
-        </button>
-        {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[])
-          .filter((ty) => (typeCounts[ty] || 0) > 0)
-          .map((ty) => (
-            <button
-              key={ty}
-              type="button"
-              onClick={() => setTypeFilter(ty)}
-              className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
-                typeFilter === ty
-                  ? "border-cream/60 bg-cream/10 text-cream"
-                  : "border-cream/15 text-cream/50 hover:border-cream/40"
-              }`}
-            >
-              {ENQUIRY_TYPE_LABEL[ty]}{" "}
-              <span className="opacity-60">{typeCounts[ty]}</span>
-            </button>
-          ))}
+          <option value="all">
+            All types ({Object.values(typeCounts).reduce((a, b) => a + b, 0)})
+          </option>
+          {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[])
+            .filter((ty) => (typeCounts[ty] || 0) > 0)
+            .map((ty) => (
+              <option key={ty} value={ty}>
+                {ENQUIRY_TYPE_LABEL[ty]} ({typeCounts[ty]})
+              </option>
+            ))}
+        </select>
       </div>
 
       {/* Controls: must-respond, sort, and Active / Saved / Archived views */}
