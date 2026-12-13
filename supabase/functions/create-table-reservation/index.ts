@@ -133,7 +133,24 @@ const MAX_PARTY_SIZE = 12;
 const MAX_CONCURRENT_SEATED = 22;
 const HOLD_TTL_MIN = 20;
 
-// Shown when a slot is full (founder copy, 10 Dec 2026).
+// =============================================================
+// "Book a Base" — Friday & Saturday nights (founder rule, 13 Dec 2026)
+// =============================================================
+// On busy Fri/Sat nights we don't seat whole groups. A booking is a BASE:
+// two tables with under-seat storage and seating for SIX, held for the
+// WHOLE NIGHT from 8pm. Groups can be any size — we seat 6, the rest are
+// welcome standing. There are BASE_COUNT bases, so the cap is a COUNT of
+// bases (not a seat total): once all 5 are taken for the night it's full.
+// Sun–Thu are unchanged (full seating up to 22, 2-hour windows).
+const BASE_COUNT = 5; // bases bookable per Fri/Sat night (5 × 2 tables)
+const BASE_START = "20:00"; // 8pm — a base is yours for the whole night
+const BASE_DURATION_MIN = 240; // nominal 8pm→midnight; a base runs till close
+function isBaseNight(iso: string): boolean {
+  const d = dayOfWeekUtc(iso);
+  return d === 5 || d === 6; // Friday or Saturday
+}
+
+// Shown when a slot (or every base) is full (founder copy, 10 Dec 2026).
 const FULL_MESSAGE =
   "Sadly we are full at this time but you are welcome to come and take standing space at the bar or share the room with our other customers.";
 
@@ -282,6 +299,19 @@ Deno.serve(async (req) => {
   const v = validate(raw);
   if (!v.ok) return jsonResponse({ error: v.error }, { status: 400 });
   const input = v.input;
+
+  // Fri/Sat = "Book a Base" (founder 13 Dec 2026). The server, not the
+  // client, decides a base night — so a crafted request can't dodge it, and
+  // office/CRM Fri/Sat bookings fall under the same 5-base cap. Normalise the
+  // booking to the whole-night base shape (8pm, two tables) before the
+  // cutoff/lead checks run on start_time. party_size stays as-is (the group's
+  // rough headcount, for the office) — seating is always 6, charged as £60.
+  const baseNight = isBaseNight(input.reservation_date);
+  if (baseNight) {
+    input.start_time = BASE_START;
+    input.duration_minutes = BASE_DURATION_MIN;
+    input.resource_count = 2; // a base is two tables
+  }
 
   // Master kill-switch — admin flips this in /admin/products/table.
   const { data: product } = await db
@@ -454,36 +484,50 @@ Deno.serve(async (req) => {
     );
   }
 
-  type Seg = { s: number; e: number; p: number };
-  const segs: Seg[] = [];
-  for (const row of sameDay ?? []) {
-    const live =
+  const liveRows = (sameDay ?? []).filter(
+    (row) =>
       row.status === "confirmed" ||
       row.status === "paid" ||
       (row.status === "pending" &&
         row.hold_status === "link_sent" &&
         !!row.deposit_hold_expires_at &&
-        Date.parse(String(row.deposit_hold_expires_at)) > nowMs);
-    if (!live || !row.start_time) continue;
-    const s = timeToMin(String(row.start_time));
-    const dur = Number(row.duration_minutes) || 120;
-    segs.push({ s, e: s + dur, p: Number(row.party_size) || 0 });
-  }
+        Date.parse(String(row.deposit_hold_expires_at)) > nowMs),
+  );
 
-  const newStart = timeToMin(input.start_time);
-  const newEnd = newStart + input.duration_minutes;
-  const points = [
-    newStart,
-    ...segs.map((g) => g.s).filter((s) => s > newStart && s < newEnd),
-  ];
-  let peakSeated = 0;
-  for (const pt of points) {
-    let seated = 0;
-    for (const g of segs) if (g.s <= pt && g.e > pt) seated += g.p;
-    if (seated > peakSeated) peakSeated = seated;
-  }
-  if (peakSeated + input.party_size > MAX_CONCURRENT_SEATED) {
-    return jsonResponse({ error: FULL_MESSAGE, full: true }, { status: 409 });
+  if (baseNight) {
+    // Fri/Sat: each live table booking is ONE base, whatever its party
+    // size. Cap is a count of bases, not a seat total. Office/CRM Fri/Sat
+    // table bookings sit in the same pool, so they count too.
+    if (liveRows.length >= BASE_COUNT) {
+      return jsonResponse({ error: FULL_MESSAGE, full: true }, { status: 409 });
+    }
+  } else {
+    // Sun–Thu: 22 seated at any one time across overlapping 2-hour windows.
+    // The peak inside the new window is at an interval-start point, so we
+    // test the new start plus every existing start that lands inside it.
+    type Seg = { s: number; e: number; p: number };
+    const segs: Seg[] = [];
+    for (const row of liveRows) {
+      if (!row.start_time) continue;
+      const s = timeToMin(String(row.start_time));
+      const dur = Number(row.duration_minutes) || 120;
+      segs.push({ s, e: s + dur, p: Number(row.party_size) || 0 });
+    }
+    const newStart = timeToMin(input.start_time);
+    const newEnd = newStart + input.duration_minutes;
+    const points = [
+      newStart,
+      ...segs.map((g) => g.s).filter((s) => s > newStart && s < newEnd),
+    ];
+    let peakSeated = 0;
+    for (const pt of points) {
+      let seated = 0;
+      for (const g of segs) if (g.s <= pt && g.e > pt) seated += g.p;
+      if (seated > peakSeated) peakSeated = seated;
+    }
+    if (peakSeated + input.party_size > MAX_CONCURRENT_SEATED) {
+      return jsonResponse({ error: FULL_MESSAGE, full: true }, { status: 409 });
+    }
   }
 
   // ---------------------------------------------------------

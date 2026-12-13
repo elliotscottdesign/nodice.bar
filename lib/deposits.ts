@@ -27,6 +27,13 @@ export const DEPOSIT_RATE_PENCE = 1000;
 /** Free-cancellation window before the reservation, in hours. */
 export const DEPOSIT_CANCEL_WINDOW_HOURS = 24;
 
+/** Fri/Sat "Book a Base" (founder 13 Dec 2026): on busy Friday & Saturday
+ *  nights a booking is a BASE — two tables, under-seat storage, seating for
+ *  6 — held for the whole night. The no-show hold is a flat £60 (6 seats ×
+ *  the per-head rate), whatever the group size. One number, never hard-coded:
+ *  BASE_SEATS × DEPOSIT_RATE_PENCE. */
+export const BASE_SEATS = 6;
+
 // Edge-function endpoints (Supabase). Mirrors lib/stripe.ts style.
 export const DEPOSIT_CREATE_URL = `${SUPABASE_URL}/functions/v1/deposit-create`;
 export const DEPOSIT_PREPARE_URL = `${SUPABASE_URL}/functions/v1/deposit-prepare`;
@@ -55,6 +62,21 @@ export function depositPolicyCopy(ratePence: number = DEPOSIT_RATE_PENCE): strin
   return (
     `${fmtPounds(ratePence)} per head no-show fee — your card is saved, ` +
     `nothing is charged unless you don't turn up. ` +
+    `Free cancellation up to ${DEPOSIT_CANCEL_WINDOW_HOURS} hours before.`
+  );
+}
+
+/**
+ * Fri/Sat "Book a Base" no-show policy sentence — a flat £60 (6 seats ×
+ * rate) hold for the whole-night base, generated from the live rate so the
+ * figure is never hard-coded. Used on /book/table when the chosen date is a
+ * Friday or Saturday.
+ */
+export function baseDepositCopy(ratePence: number = DEPOSIT_RATE_PENCE): string {
+  const total = BASE_SEATS * ratePence;
+  return (
+    `${fmtPounds(total)} to hold your base — seating for ${BASE_SEATS}, ` +
+    `your card is saved and nothing is charged unless nobody turns up. ` +
     `Free cancellation up to ${DEPOSIT_CANCEL_WINDOW_HOURS} hours before.`
   );
 }

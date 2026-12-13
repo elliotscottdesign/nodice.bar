@@ -53,12 +53,19 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 });
 
 const MAX_CONCURRENT_SEATED = 22; // keep in step with create-table-reservation
+// Fri/Sat "Book a Base": 5 bases a night, counted as rows not seats (keep in
+// step with create-table-reservation).
+const BASE_COUNT = 5;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}(:\d{2})?$/;
 
 function timeToMin(t: string): number {
   const [h, m] = t.split(":").map(Number);
   return h * 60 + (m || 0);
+}
+function isBaseNight(iso: string): boolean {
+  const d = new Date(`${iso}T00:00:00Z`).getUTCDay();
+  return d === 5 || d === 6; // Friday or Saturday
 }
 
 Deno.serve(async (req) => {
@@ -121,17 +128,33 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: `Lookup failed: ${error.message}` }, { status: 500 });
   }
 
-  type Seg = { s: number; e: number; p: number };
-  const segs: Seg[] = [];
-  for (const row of rows ?? []) {
-    const live =
+  const liveRows = (rows ?? []).filter(
+    (row) =>
       row.status === "confirmed" ||
       row.status === "paid" ||
       (row.status === "pending" &&
         row.hold_status === "link_sent" &&
         !!row.deposit_hold_expires_at &&
-        Date.parse(String(row.deposit_hold_expires_at)) > nowMs);
-    if (!live || !row.start_time) continue;
+        Date.parse(String(row.deposit_hold_expires_at)) > nowMs),
+  );
+
+  // Fri/Sat "Book a Base": availability is how many of the 5 bases are left
+  // (a count of live table rows), not a per-slot seat total. No time grid.
+  if (isBaseNight(date)) {
+    const used = liveRows.length;
+    const remaining = Math.max(0, BASE_COUNT - used);
+    return jsonResponse({
+      mode: "base",
+      basesTotal: BASE_COUNT,
+      remaining,
+      full: remaining <= 0,
+    });
+  }
+
+  type Seg = { s: number; e: number; p: number };
+  const segs: Seg[] = [];
+  for (const row of liveRows) {
+    if (!row.start_time) continue;
     const s = timeToMin(String(row.start_time));
     const dur = Number(row.duration_minutes) || 120;
     segs.push({ s, e: s + dur, p: Number(row.party_size) || 0 });
@@ -158,5 +181,5 @@ Deno.serve(async (req) => {
     return { time, seated: peak, remaining, full: remaining < party };
   });
 
-  return jsonResponse({ cap: MAX_CONCURRENT_SEATED, party, slots: out });
+  return jsonResponse({ mode: "slots", cap: MAX_CONCURRENT_SEATED, party, slots: out });
 });
