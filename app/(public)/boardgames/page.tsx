@@ -118,15 +118,15 @@ function layoutGames(w: number, h: number, fontPx: number): Map<string, { left: 
       hh: (lines.length * fontPx * 1.05) / 2 + 3,
     };
   });
-  for (let iter = 0; iter < 90; iter++) {
+  for (let iter = 0; iter < 160; iter++) {
     for (let i = 0; i < pts.length; i++) {
       for (let j = i + 1; j < pts.length; j++) {
         const a = pts[i];
         const b = pts[j];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const ox = a.hw + b.hw + 5 - Math.abs(dx);
-        const oy = a.hh + b.hh + 4 - Math.abs(dy);
+        const ox = a.hw + b.hw + 7 - Math.abs(dx);
+        const oy = a.hh + b.hh + 6 - Math.abs(dy);
         if (ox > 0 && oy > 0) {
           if (ox < oy) {
             const s = ((dx < 0 ? -1 : 1) * ox) / 2;
@@ -276,7 +276,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
         <div
           ref={planeRef}
           className="relative mt-2 w-full overflow-hidden rounded-2xl border border-cream/10 bg-black/50"
-          style={{ aspectRatio: dims.w > 0 && dims.w < 560 ? "3 / 4" : "16 / 9" }}
+          style={{ aspectRatio: dims.w > 0 && dims.w < 560 ? "2 / 3" : "4 / 3" }}
         >
           {/* faint centre cross + axis hints (don't catch taps) */}
           <div className="pointer-events-none absolute inset-0 select-none">
