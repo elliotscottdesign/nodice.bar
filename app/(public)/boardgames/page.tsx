@@ -57,24 +57,40 @@ export default function BoardGamesPage() {
 
       <section className="px-6 pb-8 pt-12">
         <div className="mx-auto max-w-5xl">
-          {DIFFICULTY_ORDER.map((d) => {
+          {DIFFICULTY_ORDER.map((d, i) => {
             const games = gamesByDifficulty(d);
             if (games.length === 0) return null;
             return (
-              <div key={d} className="mb-12">
-                <h2
-                  className="mb-1 font-display text-3xl uppercase tracking-wider"
-                  style={{ color: YELLOW }}
-                >
-                  {DIFFICULTY_LABEL[d]}
-                </h2>
-                <p className="mb-6 text-sm text-cream/55">{DIFFICULTY_BLURB[d]}</p>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <details
+                key={d}
+                open={i === 0}
+                className="group mb-4 overflow-hidden rounded-xl border border-cream/15 bg-white/5"
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
+                  <span className="flex flex-col sm:flex-row sm:items-baseline sm:gap-3">
+                    <span
+                      className="font-display text-2xl uppercase tracking-wider sm:text-3xl"
+                      style={{ color: YELLOW }}
+                    >
+                      {DIFFICULTY_LABEL[d]}
+                    </span>
+                    <span className="text-sm text-cream/55">{DIFFICULTY_BLURB[d]}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-cream/45">
+                      {games.length} games
+                    </span>
+                    <span className="text-lg text-cream/50 transition-transform group-open:rotate-90">
+                      ▸
+                    </span>
+                  </span>
+                </summary>
+                <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-3">
                   {games.map((gm) => (
                     <GameCard key={gm.id} game={gm} onAsk={() => askAbout(gm.name)} />
                   ))}
                 </div>
-              </div>
+              </details>
             );
           })}
         </div>
@@ -319,11 +335,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
             </div>
           </div>
         )}
-
-        <p className="mt-5 text-xs text-cream/40">
-          Our helper explains the rules as best it can — if something's unclear,
-          the rulebook's in the box, or ask at the bar.
-        </p>
       </div>
     </section>
   );
