@@ -1012,8 +1012,8 @@ export default function BarReservationsClient({
                   }
                   className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
                     editingId === r.id
-                      ? "border-plonkPink/60 bg-plonkPink/15 text-plonkPink"
-                      : "border-plonkPink/40 bg-plonkPink/10 text-plonkPink hover:bg-plonkPink/20"
+                      ? "border-cream/50 bg-cream/15 text-cream"
+                      : "border-cream/25 bg-cream/5 text-cream/75 hover:bg-cream/10"
                   }`}
                 >
                   {editingId === r.id ? "Close edit" : "✏️ Edit booking"}
@@ -1024,7 +1024,7 @@ export default function BarReservationsClient({
                   <button
                     type="button"
                     onClick={() => openPoolForm(r)}
-                    className="rounded-full border border-plonkTeal/40 bg-plonkTeal/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/20"
+                    className="rounded-full border border-purple-500/45 bg-purple-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-purple-300 transition hover:bg-purple-500/20"
                   >
                     {poolFormId === r.id
                       ? "Close"
@@ -1045,7 +1045,7 @@ export default function BarReservationsClient({
                 <button
                   type="button"
                   onClick={() => openExtrasForm(r)}
-                  className="rounded-full border border-plonkTeal/40 bg-plonkTeal/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/20"
+                  className="rounded-full border border-orange-500/45 bg-orange-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-orange-300 transition hover:bg-orange-500/20"
                 >
                   {extrasFormId === r.id
                     ? "Close"
@@ -1058,7 +1058,7 @@ export default function BarReservationsClient({
                 <button
                   type="button"
                   onClick={() => setInvId(invId === r.id ? null : r.id)}
-                  className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                  className="rounded-full border border-fuchsia-500/45 bg-fuchsia-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-fuchsia-300 transition hover:bg-fuchsia-500/20"
                 >
                   {invId === r.id
                     ? "Close"
