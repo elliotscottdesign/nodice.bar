@@ -16,6 +16,11 @@ import {
   type PosterSize,
   type PosterTreatment,
 } from "@/lib/poster/engine";
+import { renderInfoSignLandscape } from "@/lib/poster/infoSignLandscape";
+
+// Formats: the three portrait/square options use the shared poster engine; the
+// landscape option (text left, art right) uses the standalone landscape renderer.
+type SignFormat = PosterSize | "landscape";
 
 // /admin/info-signs — a poster maker JUST for info signs (founder, 14 Dec 2026).
 // Works like the Deals poster maker and draws from the same media library and
@@ -37,7 +42,12 @@ type Pic = {
   zoom: number;
 };
 
-const SIZES: PosterSize[] = ["ig", "story", "a3"];
+const FORMATS: { key: SignFormat; label: string }[] = [
+  { key: "ig", label: SIZE_LABEL.ig },
+  { key: "story", label: SIZE_LABEL.story },
+  { key: "a3", label: SIZE_LABEL.a3 },
+  { key: "landscape", label: "Landscape · A4 (text left, art right)" },
+];
 const TREATMENTS: { key: PosterTreatment; label: string }[] = [
   { key: "scatter", label: "Halftone" },
   { key: "natural", label: "Photo" },
@@ -50,7 +60,7 @@ export default function InfoSignsClient() {
   const [body, setBody] = useState("");
   const [footer, setFooter] = useState("");
   const [colour, setColour] = useState(DEAL_PALETTE[0].hex);
-  const [size, setSize] = useState<PosterSize>("ig");
+  const [size, setSize] = useState<SignFormat>("ig");
   const [treatment, setTreatment] = useState<PosterTreatment>("scatter");
   const [textOnly, setTextOnly] = useState(false);
   const [pic, setPic] = useState<Pic | null>(null);
@@ -84,9 +94,21 @@ export default function InfoSignsClient() {
 
   const showPhoto = !textOnly && !!pic?.img;
 
-  const render = useCallback(
-    (sz: PosterSize, mode: "colour" | "negative") =>
-      renderEventPoster({
+  // One canvas maker for every format. Landscape uses the standalone renderer;
+  // the rest use the shared poster engine. A3 prints as black ink (negative).
+  const makeCanvas = useCallback(
+    async (fmt: SignFormat): Promise<HTMLCanvasElement> => {
+      if (fmt === "landscape") {
+        return renderInfoSignLandscape({
+          title,
+          body,
+          footer,
+          colour,
+          img: showPhoto ? (pic!.img as HTMLImageElement) : null,
+          treatment: treatment === "natural" ? "natural" : "colour",
+        });
+      }
+      return renderEventPoster({
         name: title || "Info",
         date: new Date().toISOString().slice(0, 10),
         detail: body || "",
@@ -97,8 +119,8 @@ export default function InfoSignsClient() {
         footer: footer.trim() ? footer.trim() : " ", // blank-ish = no NO DICE date line
         qrUrl: "", // never a QR on an info sign
         colour,
-        size: sz,
-        mode,
+        size: fmt,
+        mode: fmt === "a3" ? "negative" : "colour",
         treatment,
         imgs: showPhoto
           ? [
@@ -111,7 +133,8 @@ export default function InfoSignsClient() {
               },
             ]
           : null,
-      }),
+      });
+    },
     [title, body, footer, colour, treatment, showPhoto, pic],
   );
 
@@ -122,7 +145,7 @@ export default function InfoSignsClient() {
     (async () => {
       try {
         const a3 = size === "a3";
-        const cv = await render(size, a3 ? "negative" : "colour");
+        const cv = await makeCanvas(size);
         if (cancelled || my !== genRef.current) return;
         const dst = previewRef.current;
         if (!dst) return;
@@ -143,14 +166,14 @@ export default function InfoSignsClient() {
     return () => {
       cancelled = true;
     };
-  }, [render, size]);
+  }, [makeCanvas, size]);
 
   async function download() {
     setBusy(true);
     setErr("");
     try {
       const a3 = size === "a3";
-      const cv = await render(size, a3 ? "negative" : "colour");
+      const cv = await makeCanvas(size);
       if (a3) {
         // A3 is black ink on paper — give it a white backing so it prints right.
         const white = document.createElement("canvas");
@@ -301,18 +324,18 @@ export default function InfoSignsClient() {
 
           <Field label="Format">
             <div className="flex flex-wrap gap-2">
-              {SIZES.map((s) => (
+              {FORMATS.map((f) => (
                 <button
-                  key={s}
+                  key={f.key}
                   type="button"
-                  onClick={() => setSize(s)}
+                  onClick={() => setSize(f.key)}
                   className={`rounded-lg border px-3 py-2 text-left text-xs ${
-                    size === s
+                    size === f.key
                       ? "border-teal bg-teal/15 text-cream"
                       : "border-cream/20 text-cream/70 hover:border-cream/40"
                   }`}
                 >
-                  {SIZE_LABEL[s]}
+                  {f.label}
                 </button>
               ))}
             </div>
