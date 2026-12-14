@@ -17,10 +17,11 @@ import {
   type PosterTreatment,
 } from "@/lib/poster/engine";
 import { renderInfoSignLandscape } from "@/lib/poster/infoSignLandscape";
+import { renderQrSign } from "@/lib/poster/qrSign";
 
-// Formats: the three portrait/square options use the shared poster engine; the
-// landscape option (text left, art right) uses the standalone landscape renderer.
-type SignFormat = PosterSize | "landscape";
+// Formats: the three portrait options use the shared poster engine; landscape
+// (text left, art right) and the square QR sign use standalone renderers.
+type SignFormat = PosterSize | "landscape" | "square";
 
 // /admin/info-signs — a poster maker JUST for info signs (founder, 14 Dec 2026).
 // Works like the Deals poster maker and draws from the same media library and
@@ -47,6 +48,7 @@ const FORMATS: { key: SignFormat; label: string }[] = [
   { key: "story", label: SIZE_LABEL.story },
   { key: "a3", label: SIZE_LABEL.a3 },
   { key: "landscape", label: "Landscape · A4 (text left, art right)" },
+  { key: "square", label: "Square QR sign · 1:1 (scan here)" },
 ];
 const TREATMENTS: { key: PosterTreatment; label: string }[] = [
   { key: "scatter", label: "Halftone" },
@@ -61,6 +63,7 @@ export default function InfoSignsClient() {
   const [footer, setFooter] = useState("");
   const [colour, setColour] = useState(DEAL_PALETTE[0].hex);
   const [size, setSize] = useState<SignFormat>("ig");
+  const [qrUrl, setQrUrl] = useState("https://nodice.bar/boardgames");
   const [treatment, setTreatment] = useState<PosterTreatment>("scatter");
   const [textOnly, setTextOnly] = useState(false);
   const [pic, setPic] = useState<Pic | null>(null);
@@ -98,6 +101,15 @@ export default function InfoSignsClient() {
   // the rest use the shared poster engine. A3 prints as black ink (negative).
   const makeCanvas = useCallback(
     async (fmt: SignFormat): Promise<HTMLCanvasElement> => {
+      if (fmt === "square") {
+        return renderQrSign({
+          title,
+          caption: body,
+          footer,
+          colour,
+          qrUrl,
+        });
+      }
       if (fmt === "landscape") {
         return renderInfoSignLandscape({
           title,
@@ -135,7 +147,7 @@ export default function InfoSignsClient() {
           : null,
       });
     },
-    [title, body, footer, colour, treatment, showPhoto, pic],
+    [title, body, footer, colour, treatment, showPhoto, pic, qrUrl],
   );
 
   // Live preview — full-res into the canvas, CSS scales it down so it stays sharp.
@@ -222,6 +234,28 @@ export default function InfoSignsClient() {
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr,minmax(280px,420px)]">
         {/* ---- Controls ---- */}
         <div className="space-y-6">
+          <div className="rounded-lg border border-teal/40 bg-teal/5 p-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-cream/55">
+              Quick start
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setTitle("NO DICE BOARD GAMES");
+                setBody(
+                  "Scan here for a full list of games and our Online Rules Helper",
+                );
+                setFooter("");
+                setQrUrl("https://nodice.bar/boardgames");
+                setSize("square");
+                setTextOnly(true);
+              }}
+              className="rounded-full border border-teal px-4 py-1.5 text-sm font-semibold text-cream hover:bg-teal/15"
+            >
+              🎲 Board games QR sign
+            </button>
+          </div>
+
           <Field label="Title">
             <input
               value={title}
@@ -340,6 +374,21 @@ export default function InfoSignsClient() {
               ))}
             </div>
           </Field>
+
+          {size === "square" && (
+            <Field label="QR links to">
+              <input
+                value={qrUrl}
+                onChange={(e) => setQrUrl(e.target.value)}
+                placeholder="https://nodice.bar/boardgames"
+                className="w-full rounded-lg border border-cream/20 bg-ink px-3 py-2.5 text-base text-cream focus:border-teal focus:outline-none"
+              />
+              <p className="mt-1.5 text-xs text-cream/50">
+                The square sign shows a big scannable QR to this address, with
+                the title above and the text below. Picture is ignored.
+              </p>
+            </Field>
+          )}
 
           {err && <p className="text-sm text-red-300">{err}</p>}
 
