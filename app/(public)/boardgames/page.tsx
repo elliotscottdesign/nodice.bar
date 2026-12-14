@@ -13,6 +13,7 @@ import {
   GENRE_EMOJI,
   gamesByDifficulty,
   basePos,
+  timeMidMin,
   bggUrl,
   idForName,
   GAME_DESCRIPTIONS,
@@ -30,6 +31,24 @@ import {
 
 const SUPA = "https://rntcujcpsozvuxvmlejv.supabase.co";
 const YELLOW = "#E8C547";
+
+// Curated display faces for the spinner reel — each game gets one consistently
+// (hashed off its id), so the reel reads varied and characterful without loading
+// 48 fonts. These four + Bebas are loaded in app/layout.tsx. `scale` balances the
+// wide faces (Bungee, Archivo Black) against the condensed ones so a name sits on
+// one line at a similar visual size.
+const SPINNER_FONTS: { family: string; scale: number }[] = [
+  { family: "'Bebas Neue', Impact, sans-serif", scale: 1 },
+  { family: "'Anton', Impact, sans-serif", scale: 0.92 },
+  { family: "'Staatliches', Impact, sans-serif", scale: 1 },
+  { family: "'Archivo Black', system-ui, sans-serif", scale: 0.66 },
+  { family: "'Bungee', system-ui, sans-serif", scale: 0.6 },
+];
+function fontForGame(id: string): { family: string; scale: number } {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return SPINNER_FONTS[h % SPINNER_FONTS.length];
+}
 
 export default function BoardGamesPage() {
   const eyebrow = useContent("boardgames.eyebrow", "Pull up a chair");
@@ -157,8 +176,25 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   const [diff, setDiff] = useState<Difficulty | "all">("all");
   const [genresOff, setGenresOff] = useState<Set<Genre>>(new Set());
   const [selected, setSelected] = useState<BoardGame | null>(null);
-  // Default to the familiar lists; the scatter map is an openable alternative.
-  const [view, setView] = useState<"list" | "map">("list");
+  // Default to the familiar lists; the scatter map and spinner reel are openable
+  // alternatives.
+  const [view, setView] = useState<"list" | "map" | "spinner">("list");
+
+  // The spinner's order: grouped by difficulty (easy→hard), then shortest game
+  // first within each — so the reel's colour sweeps as it spins through.
+  const spinnerGames = useMemo(
+    () =>
+      BOARD_GAMES.filter(
+        (gm) => (diff === "all" || gm.difficulty === diff) && !genresOff.has(gm.genre),
+      )
+        .slice()
+        .sort((a, b) => {
+          const d =
+            DIFFICULTY_ORDER.indexOf(a.difficulty) - DIFFICULTY_ORDER.indexOf(b.difficulty);
+          return d !== 0 ? d : timeMidMin(a.time) - timeMidMin(b.time);
+        }),
+    [diff, genresOff],
+  );
 
   // Measure the plane so the de-overlap uses real pixels — this is what makes it
   // work on a phone: fewer pixels → the same spreading maths just packs tighter,
@@ -237,6 +273,16 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
               }`}
             >
               ✦ Map
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("spinner")}
+              aria-pressed={view === "spinner"}
+              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                view === "spinner" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
+              }`}
+            >
+              🎰 Spin
             </button>
           </div>
         </div>
@@ -371,6 +417,13 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
             </div>
           )}
         </div>
+        ) : view === "spinner" ? (
+          <GamesSpinner
+            games={spinnerGames}
+            selected={selected}
+            onSettle={setSelected}
+            onAsk={onAsk}
+          />
         ) : (
           /* Colour-coded lists (default view) */
           <div className="mt-2 space-y-8">
@@ -434,8 +487,8 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
           ))}
         </div>
 
-        {/* selected-game detail */}
-        {selected && (
+        {/* selected-game detail (spinner shows its own side panel) */}
+        {view !== "spinner" && selected && (
           <GameDetail
             game={selected}
             onClose={() => setSelected(null)}
@@ -479,17 +532,22 @@ function GameDetail({
   game,
   onClose,
   onAsk,
+  autoScroll = true,
+  hideClose = false,
 }: {
   game: BoardGame;
   onClose: () => void;
   onAsk: () => void;
+  autoScroll?: boolean;
+  hideClose?: boolean;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
+    if (!autoScroll) return;
     requestAnimationFrame(() =>
       ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
     );
-  }, [game.id]);
+  }, [game.id, autoScroll]);
 
   return (
     <div
@@ -515,14 +573,16 @@ function GameDetail({
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="shrink-0 rounded-full border border-cream/20 px-2.5 py-1 text-sm text-cream/60 hover:text-cream"
-        >
-          ✕
-        </button>
+        {!hideClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="shrink-0 rounded-full border border-cream/20 px-2.5 py-1 text-sm text-cream/60 hover:text-cream"
+          >
+            ✕
+          </button>
+        )}
       </div>
 
       <p className="mt-3 text-[15px] leading-relaxed text-cream/80">
@@ -581,6 +641,131 @@ function GameDetail({
   );
 }
 
+// ---------- The spinner reel (vertical) ----------
+function GamesSpinner({
+  games,
+  selected,
+  onSettle,
+  onAsk,
+}: {
+  games: BoardGame[];
+  selected: BoardGame | null;
+  onSettle: (g: BoardGame) => void;
+  onAsk: (name: string) => void;
+}) {
+  const reelRef = useRef<HTMLDivElement | null>(null);
+  const settleRef = useRef<number | undefined>(undefined);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const ROW = 50;
+  const H = 350;
+  const pad = (H - ROW) / 2;
+
+  // On mount and whenever the filtered/sorted list changes: snap to the top and
+  // settle on the first game so the side panel is never empty.
+  useEffect(() => {
+    setActiveIdx(0);
+    if (reelRef.current) reelRef.current.scrollTop = 0;
+    if (games[0]) onSettle(games[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [games]);
+
+  function onScroll() {
+    const el = reelRef.current;
+    if (!el) return;
+    const idx = Math.max(0, Math.min(games.length - 1, Math.round(el.scrollTop / ROW)));
+    setActiveIdx(idx);
+    window.clearTimeout(settleRef.current);
+    settleRef.current = window.setTimeout(() => {
+      if (games[idx]) onSettle(games[idx]);
+    }, 130);
+  }
+
+  return (
+    <div className="mt-2 flex flex-col gap-5 md:flex-row md:items-start">
+      {/* the reel */}
+      <div className="md:w-[45%]">
+        <div className="relative overflow-hidden rounded-2xl border border-cream/10 bg-black/60">
+          {/* rest-slot band at the centre */}
+          <div
+            className="pointer-events-none absolute inset-x-0 top-1/2 z-20 -translate-y-1/2 border-y border-white/15"
+            style={{ height: ROW }}
+          />
+          {/* top & bottom fades */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-14 bg-gradient-to-b from-black/85 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-14 bg-gradient-to-t from-black/85 to-transparent" />
+
+          <div
+            ref={reelRef}
+            onScroll={onScroll}
+            className="snap-y snap-mandatory overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            style={{ height: H, paddingTop: pad, paddingBottom: pad }}
+          >
+            {games.map((gm, i) => {
+              const isAct = i === activeIdx;
+              const dist = Math.abs(i - activeIdx);
+              const col = DIFFICULTY_COLOR[gm.difficulty];
+              const f = fontForGame(gm.id);
+              return (
+                <button
+                  key={gm.id}
+                  type="button"
+                  onClick={() => reelRef.current?.scrollTo({ top: i * ROW, behavior: "smooth" })}
+                  className="flex w-full snap-center items-center gap-3 px-4 uppercase transition-all duration-150"
+                  style={{
+                    height: ROW,
+                    opacity: dist === 0 ? 1 : dist === 1 ? 0.5 : dist === 2 ? 0.28 : 0.12,
+                    background: isAct ? col : "transparent",
+                    color: isAct ? "#141414" : "#ffffff",
+                    transform: `scale(${isAct ? 1 : 0.88})`,
+                  }}
+                >
+                  <span className="w-12 shrink-0 text-left font-body text-[11px] font-semibold tracking-wide">
+                    {gm.players}
+                  </span>
+                  <span
+                    className="flex-1 truncate text-center"
+                    style={{ fontFamily: f.family, fontSize: `${(isAct ? 24 : 18) * f.scale}px`, lineHeight: 1 }}
+                  >
+                    {gm.name}
+                  </span>
+                  <span className="w-16 shrink-0 text-right font-body text-[11px] font-semibold tracking-wide">
+                    {gm.time}
+                  </span>
+                </button>
+              );
+            })}
+            {games.length === 0 && (
+              <div className="flex h-full items-center justify-center text-sm text-cream/40">
+                No games match those filters.
+              </div>
+            )}
+          </div>
+        </div>
+        <p className="mt-2 text-center text-xs font-semibold uppercase tracking-wider text-cream/40">
+          Spin the reel · tap a row to centre it
+        </p>
+      </div>
+
+      {/* side info — the game the reel is resting on */}
+      <div className="md:flex-1">
+        {selected ? (
+          <GameDetail
+            game={selected}
+            onClose={() => {}}
+            onAsk={() => onAsk(selected.name)}
+            autoScroll={false}
+            hideClose
+          />
+        ) : (
+          <div className="rounded-2xl border border-cream/10 bg-white/[0.02] p-6 text-sm text-cream/40">
+            Spin the reel to a game to see its details.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---------- The AI rules helper ----------
 type HelperProps = {
   game: string;
@@ -594,7 +779,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [listening, setListening] = useState(false);
-  const [readAloud, setReadAloud] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const recogRef = useRef<any>(null);
   const answerRef = useRef<HTMLDivElement | null>(null);
@@ -631,13 +815,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
     }
   }
 
-  function speak(text: string) {
-    if (typeof window === "undefined" || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "en-GB";
-    window.speechSynthesis.speak(u);
-  }
 
   async function ask() {
     const g = game.trim();
@@ -665,7 +842,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
       } else {
         const clean = String(data.answer || "").replace(/\*\*|__/g, "");
         setAnswer(clean);
-        if (readAloud && clean) speak(clean);
         requestAnimationFrame(() => {
           answerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
@@ -680,8 +856,15 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
   return (
     <section id="rules-helper" className="scroll-mt-24 px-6 pb-8 pt-12">
       <div className="mx-auto max-w-2xl rounded-2xl border border-cream/15 bg-white/5 p-6 sm:p-8">
-        <h2 className="font-display text-2xl text-cream sm:text-3xl">
-          🎲 Don't know the rules?
+        <h2 className="flex items-center gap-2.5 font-display text-2xl text-cream sm:text-3xl">
+          {/* No Dice dice logo in place of the 🎲 emoji (founder, 14 Dec 2026) */}
+          <img
+            src="/nodice-logo.png"
+            alt=""
+            aria-hidden="true"
+            className="h-7 w-auto shrink-0 sm:h-9"
+          />
+          Don't know the rules?
         </h2>
         <p className="mt-2 text-sm text-cream/70">
           Pick the game, ask your question, and our helper will talk you through
@@ -711,32 +894,43 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
         <label className="mt-5 block text-xs font-semibold uppercase tracking-wider text-cream/55">
           Your question
         </label>
-        <div className="mt-1.5 flex items-stretch gap-2">
-          <textarea
-            ref={questionRef}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value.slice(0, 500))}
-            rows={3}
-            placeholder="e.g. How does the robber work? What happens on a tie?"
-            className="w-full resize-y rounded-lg border border-cream/20 bg-white/5 px-3 py-3 text-base text-cream placeholder:text-cream/35 focus:border-plonkYellow focus:outline-none"
-          />
+        <textarea
+          ref={questionRef}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value.slice(0, 500))}
+          rows={3}
+          placeholder="e.g. How does the robber work? What happens on a tie?"
+          className="mt-1.5 w-full resize-y rounded-lg border border-cream/20 bg-white/5 px-3 py-3 text-base text-cream placeholder:text-cream/35 focus:border-plonkYellow focus:outline-none"
+        />
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           {voiceSupported && (
             <button
               type="button"
               onClick={toggleListening}
-              aria-label={listening ? "Stop listening" : "Ask by voice"}
-              className={`shrink-0 self-start rounded-lg border px-3 py-3 text-xl ${
-                listening
-                  ? "animate-pulse border-red-400 bg-red-400/20"
-                  : "border-cream/20 bg-white/5 hover:border-plonkYellow"
+              aria-label={listening ? "Stop recording" : "Record your question"}
+              title={listening ? "Recording — tap to stop" : "Tap to record your question"}
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-plonkYellow text-white shadow-lg transition hover:brightness-110 ${
+                listening ? "animate-pulse ring-4 ring-plonkYellow/40" : ""
               }`}
             >
-              🎤
+              <svg
+                viewBox="0 0 24 24"
+                className="h-6 w-6"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="9" y="2.5" width="6" height="11" rx="3" fill="currentColor" stroke="none" />
+                <path d="M5 11a7 7 0 0 0 14 0" />
+                <line x1="12" y1="18" x2="12" y2="21.5" />
+                <line x1="8.5" y1="21.5" x2="15.5" y2="21.5" />
+              </svg>
             </button>
           )}
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-4">
           <button
             type="button"
             onClick={ask}
@@ -745,15 +939,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
           >
             {loading ? "Thinking…" : "Ask"}
           </button>
-          <label className="flex items-center gap-2 text-sm text-cream/70">
-            <input
-              type="checkbox"
-              checked={readAloud}
-              onChange={(e) => setReadAloud(e.target.checked)}
-              className="h-4 w-4 accent-plonkYellow"
-            />
-            🔊 Read the answer aloud
-          </label>
         </div>
 
         {err && <p className="mt-4 text-sm text-red-300">{err}</p>}
@@ -764,24 +949,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
             className="scroll-mt-24 mt-6 whitespace-pre-wrap rounded-xl border border-cream/15 bg-white/5 p-5 text-[15px] leading-relaxed text-cream/90"
           >
             {answer}
-            <div className="mt-4 flex gap-4 text-sm">
-              <button
-                type="button"
-                onClick={() => speak(answer)}
-                className="font-semibold text-cream/60 hover:text-cream"
-              >
-                🔊 Read aloud
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.speechSynthesis) window.speechSynthesis.cancel();
-                }}
-                className="font-semibold text-cream/60 hover:text-cream"
-              >
-                ⏹ Stop
-              </button>
-            </div>
           </div>
         )}
       </div>
