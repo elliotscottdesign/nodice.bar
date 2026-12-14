@@ -241,7 +241,7 @@ export default function InfoSignsClient() {
               type="button"
               onClick={() => {
                 setTitle("");
-                setBody("Scan for full list of\ngames & rules helper");
+                setBody("Scan for\nRules helper");
                 setFooter("");
                 setQrUrl("https://nodice.bar/boardgames");
                 setSize("square");
