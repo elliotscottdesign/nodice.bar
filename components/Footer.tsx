@@ -136,6 +136,7 @@ export default function Footer() {
           <div className="flex flex-wrap gap-5">
             {/* 🎲 the Poker Dice score card (founder, 6 Dec 2026) */}
             <Link href="/food" className="hover:text-cream">🍔 Food menu</Link>
+            <Link href="/boardgames" className="hover:text-cream">🎲 Board games</Link>
             <Link href="/dicegames" className="hover:text-cream">🎲 Dice games</Link>
             <Link href="/pokerdice" className="hover:text-cream">🎲 Poker Dice score card</Link>
             <Link href="/privacy" className="hover:text-cream">Privacy</Link>
