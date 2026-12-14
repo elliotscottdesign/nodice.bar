@@ -22,6 +22,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   }[] = [
     { path: "", priority: 1.0, changeFrequency: "weekly" },
     { path: "/bar", priority: 0.9, changeFrequency: "weekly" },
+    { path: "/food", priority: 0.9, changeFrequency: "weekly" },
     { path: "/pool", priority: 0.9, changeFrequency: "weekly" },
     { path: "/pingpong", priority: 0.9, changeFrequency: "weekly" },
     // /worldcup archived 2026-07-23 — page redirects to /book, no longer

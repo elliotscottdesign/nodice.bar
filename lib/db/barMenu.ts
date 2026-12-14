@@ -166,6 +166,27 @@ function sectionOnToday(section: any, now: Date): boolean {
   return true; // undated → core section, always on
 }
 
+// Map the kitchen `menu` getMenu response into today's live food sections —
+// archived sections/items dropped, dated pop-ups kept only on their day. Shared
+// by the /bar page (loadBarMenu) and the dedicated /food page (loadFoodMenu).
+function foodSectionsFrom(foodRes: any, now: Date): MenuSection[] {
+  const food: MenuSection[] = [];
+  for (const s of (foodRes?.sections ?? []) as any[]) {
+    if (!s || s.archived) continue;
+    if (!sectionOnToday(s, now)) continue;
+    const items: MenuItem[] = (s.items ?? [])
+      .filter((i: any) => i && !i.archived && i.name)
+      .map((i: any) => ({
+        name: i.name,
+        desc: i.desc ?? "",
+        price: poundsFromPence(i.sell_pence),
+      }));
+    if (items.length === 0) continue;
+    food.push({ id: s.id, title: s.name || prettyId(s.id), note: "", items });
+  }
+  return food;
+}
+
 export async function loadBarMenu(): Promise<BarMenu> {
   const todayWd = (new Date().getDay() + 6) % 7;
 
@@ -202,29 +223,18 @@ export async function loadBarMenu(): Promise<BarMenu> {
     }
   }
 
-  // ----- Food: today's live offering only -----
-  // Drop archived SECTIONS outright (old pop-ups whose items aren't each flagged
-  // still carry archived:true), then drop any dated pop-up that isn't on offer
-  // today, so the bar menu shows just the food you can actually order now. Core
-  // Rolls + Sides (undated) always ride along.
-  const now = new Date();
-  const food: MenuSection[] = [];
-  for (const s of (foodRes?.sections ?? []) as any[]) {
-    if (!s || s.archived) continue;
-    if (!sectionOnToday(s, now)) continue;
-    const items: MenuItem[] = (s.items ?? [])
-      .filter((i: any) => i && !i.archived && i.name)
-      .map((i: any) => ({
-        name: i.name,
-        desc: i.desc ?? "",
-        price: poundsFromPence(i.sell_pence),
-      }));
-    if (items.length === 0) continue;
-    food.push({ id: s.id, title: s.name || prettyId(s.id), note: "", items });
-  }
+  // ----- Food: today's live offering only (shared with the /food page) -----
+  const food = foodSectionsFrom(foodRes, new Date());
 
   const todayDeal =
     deals.dayDeals.find((d) => d.weekday === todayWd) ?? null;
 
   return { drinks, food, todayDeal, happyHour: deals.happyHour };
+}
+
+// The dedicated /food page: just the live kitchen menu (no drinks/deals), via
+// the same `menu` getMenu feed + the shared section mapping above.
+export async function loadFoodMenu(): Promise<MenuSection[]> {
+  const foodRes = await callFn("menu", { action: "getMenu" }).catch(() => null);
+  return foodSectionsFrom(foodRes, new Date());
 }

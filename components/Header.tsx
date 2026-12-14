@@ -12,6 +12,7 @@ import { Editable } from "./Editable";
 // / MINI GOLF / BOOKINGS on the page. All six destinations now exist.
 const FALLBACK_NAV = [
   "Bar | /bar",
+  "Food | /food",
   "Pool | /pool",
   "Parties | /parties",
   "Deals | /deals",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import PageHero from "@/components/PageHero";
 import { useContent } from "@/lib/content";
 import { loadBarMenu, type BarMenu, type MenuSection } from "@/lib/db/barMenu";
@@ -83,6 +84,11 @@ export default function BarPage() {
               {menu.food.length > 0 && (
                 <>
                   <MenuHeading>Kitchen · On A Roll</MenuHeading>
+                  <p className="-mt-4 mb-6 text-sm text-cream/60">
+                    <Link href="/food" className="underline hover:text-cream">
+                      See the full food menu →
+                    </Link>
+                  </p>
                   <div className="gap-x-10 sm:columns-2 [&>*]:mb-8 [&>*]:break-inside-avoid">
                     {menu.food.map((s) => (
                       <SectionBlock key={s.id} section={s} />
