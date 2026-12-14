@@ -97,8 +97,10 @@ const GENRE_LABEL: Record<Genre, string> = {
 };
 function classifyGenre(subject: string, body: string): { genre: Genre; confidence: "high" | "medium" | "low" } {
   const t = `${subject}\n${body}`.toLowerCase();
-  // obvious junk
-  if (/\b(viagra|cialis|crypto|bitcoin|forex|casino|loan offer|inheritance|lottery|prince|sextortion|gift card claim)\b/.test(t)) return { genre: "spam", confidence: "high" };
+  // obvious junk — SPECIFIC phrases only. Never lone words like "prince",
+  // "lottery" or "loan": they appear in real emails (e.g. "Black Prince Road"
+  // is a London address, and a staff-party enquiry must never be hidden).
+  if (/\b(viagra|cialis)\b|crypto ?(investment|trading|wallet)|bitcoin (investment|wallet|doubl)|forex (trading|signal)|unclaimed (inheritance|funds?)|lottery (winner|prize)|nigerian prince|western union|sextortion|hacked your (device|account|email)|gift card (code|claim)|wire[- ]transfer fee|congratulations you('?ve| have) won/.test(t)) return { genre: "spam", confidence: "high" };
   // a clear customer wanting to visit/book → always an enquiry, even if it
   // mentions an ops-ish word ("licensed?", "do you deliver?")
   const customerIntent = /\b(can (i|we)|could (i|we)|i('?m| am| would| 'd| d)|we('?re| are| would| 'd| d)|i'd like|we'd like|looking (to|for)|my (birthday|party|wedding|anniversary|hen|stag)|for \d+\s*(people|guests|of us|pax)|book(ing)? (a|the)?\s*(table|party|event|venue)|a table for|come (in|down|over)|do you (have|take|do|serve|allow))\b/;
