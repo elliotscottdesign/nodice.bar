@@ -238,3 +238,77 @@ export async function loadFoodMenu(): Promise<MenuSection[]> {
   const foodRes = await callFn("menu", { action: "getMenu" }).catch(() => null);
   return foodSectionsFrom(foodRes, new Date());
 }
+
+// ── Christmas menu ───────────────────────────────────────────────────────────
+// The SAME live doc the kitchen edits in the On A Roll back end (🎄 Xmas tab)
+// and that the /xmas page renders — fetched here so the /bar page can show the
+// festive packages + à-la-carte under the kitchen menu, in the bar's own style.
+// Prices aren't stored: they're derived from each item's cost ÷ target food %
+// (unless a sell override is set), mirroring app/(public)/xmas/page.tsx exactly.
+const xnum = (v: unknown) => {
+  const n = parseFloat(String(v));
+  return Number.isFinite(n) ? n : 0;
+};
+const xgcost = (g: any) =>
+  xnum(g?.packSize) > 0 && g?.packPrice !== "" && g?.packPrice != null && g?.qtyUsed !== "" && g?.qtyUsed != null
+    ? (xnum(g.packPrice) / xnum(g.packSize)) * xnum(g.qtyUsed)
+    : xnum(g?.cost);
+const xitemCost = (it: any) => (it?.ingredients || []).reduce((s: number, g: any) => s + xgcost(g), 0);
+const xtargetPct = (it: any, settings: any) => xnum(settings?.targetFoodPct) || xnum(it?.targetPct) || 0.3;
+const xsellOf = (it: any, settings: any) =>
+  it?.sellOverride !== "" && it?.sellOverride != null
+    ? xnum(it.sellOverride)
+    : xtargetPct(it, settings) > 0
+      ? xitemCost(it) / xtargetPct(it, settings)
+      : 0;
+const xgbp = (n: number) => "£" + (n % 1 === 0 ? n.toFixed(0) : n.toFixed(2));
+
+export async function loadXmasMenu(): Promise<MenuSection[]> {
+  const res = await callFn("menu", { action: "getXmasMenu" }).catch(() => null);
+  const doc = res?.doc;
+  if (!doc) return [];
+
+  const settings = doc.settings ?? { targetFoodPct: 0.3 };
+  const items: any[] = Array.isArray(doc.items) ? doc.items : [];
+  const byId: Record<string, any> = Object.fromEntries(items.map((it) => [it.id, it]));
+
+  const sections: MenuSection[] = [];
+
+  const packages = (Array.isArray(doc.packages) ? doc.packages : [])
+    .filter((p: any) => p?.name)
+    .map((p: any) => {
+      const included = (p.items || []).map((x: any) => byId[x.itemId]?.name).filter(Boolean);
+      const desc = [p.blurb || "", included.join(" · ")].filter(Boolean).join(" — ");
+      return {
+        name: p.name,
+        desc,
+        price: `${xgbp(xnum(p.pricePerHead))} /head`,
+      } as MenuItem;
+    });
+  if (packages.length > 0) {
+    sections.push({
+      id: "xmas-packages",
+      title: "Party Packages",
+      note: "Per head · minimum numbers may apply",
+      items: packages,
+    });
+  }
+
+  const alacarte = items
+    .filter((it) => it?.name)
+    .map((it) => ({
+      name: it.name,
+      desc: it.desc || "",
+      price: `${xgbp(xsellOf(it, settings))} ${xnum(it.portion) === 0 ? "to share" : "/head"}`,
+    }) as MenuItem);
+  if (alacarte.length > 0) {
+    sections.push({
+      id: "xmas-alacarte",
+      title: "By The Item",
+      note: "Festive sharing plates",
+      items: alacarte,
+    });
+  }
+
+  return sections;
+}
