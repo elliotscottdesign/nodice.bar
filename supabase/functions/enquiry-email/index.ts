@@ -52,6 +52,10 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 
 const SENDER = "No Dice <info@nodice.bar>";
 const REPLY_TO = "info@nodice.bar";
+// Blind-copy the office on every client send so there's a Gmail copy for the
+// record (and the Gmail→CRM scanner, which reads this inbox, logs it on the
+// thread as outbound).
+const BCC_SELF = "elliot@nodice.bar";
 const VENUE_NAME = "No Dice";
 const VENUE_ADDRESS =
   "Arch 407, Mentmore Terrace, London Fields, Hackney, E8 3PH";
@@ -326,6 +330,7 @@ Deno.serve(async (req) => {
     body: JSON.stringify({
       from: SENDER,
       to: enq.contact_email,
+      bcc: BCC_SELF,
       reply_to: REPLY_TO,
       subject,
       html: renderHtml(enq),

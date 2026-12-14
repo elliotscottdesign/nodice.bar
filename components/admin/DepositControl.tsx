@@ -109,8 +109,8 @@ export default function DepositControl({ r, onReload }: Props) {
         onClick={() => setOpen((o) => !o)}
         className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
           saved
-            ? "border-plonkTeal/40 bg-plonkTeal/10 text-plonkTeal hover:bg-plonkTeal/20"
-            : "border-plonkYellow/40 bg-plonkYellow/10 text-plonkYellow hover:bg-plonkYellow/20"
+            ? "border-emerald-500/45 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+            : "border-sky-500/45 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
         }`}
       >
         {open ? "Close" : saved ? "💳 Card saved" : "💳 Deposit link"}
