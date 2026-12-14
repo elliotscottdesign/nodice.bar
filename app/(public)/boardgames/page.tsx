@@ -24,7 +24,7 @@ export default function BoardGamesPage() {
   const title = useContent("boardgames.title", "Board Games");
   const intro = useContent(
     "boardgames.intro",
-    "Dozens of games on the shelves — grab one at the bar. Don't know the rules? Ask our helper below: pick a game and ask away, by typing or by voice.",
+    "Dozens of games on the shelves — grab one at the bar. Don't know the rules? Ask our helper: pick a game and ask away, by typing or by voice. The full list is below.",
   );
 
   const [game, setGame] = useState("");
@@ -55,8 +55,16 @@ export default function BoardGamesPage() {
         sliderKey="hero.boardgames"
       />
 
-      <section className="px-6 pb-8 pt-12">
+      <RulesHelper game={game} setGame={setGame} questionRef={questionRef} />
+
+      <section className="px-6 pb-20 pt-4">
         <div className="mx-auto max-w-5xl">
+          <h2
+            className="mb-5 font-display text-2xl uppercase tracking-wider sm:text-3xl"
+            style={{ color: YELLOW }}
+          >
+            All our games
+          </h2>
           {DIFFICULTY_ORDER.map((d, i) => {
             const games = gamesByDifficulty(d);
             if (games.length === 0) return null;
@@ -95,8 +103,6 @@ export default function BoardGamesPage() {
           })}
         </div>
       </section>
-
-      <RulesHelper game={game} setGame={setGame} questionRef={questionRef} />
     </main>
   );
 }
@@ -257,7 +263,7 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
   }
 
   return (
-    <section id="rules-helper" className="scroll-mt-24 px-6 pb-20 pt-4">
+    <section id="rules-helper" className="scroll-mt-24 px-6 pb-8 pt-12">
       <div className="mx-auto max-w-2xl rounded-2xl border border-cream/15 bg-white/5 p-6 sm:p-8">
         <h2 className="font-display text-2xl text-cream sm:text-3xl">
           🎲 Don't know the rules?
