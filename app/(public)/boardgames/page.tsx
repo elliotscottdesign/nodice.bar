@@ -197,8 +197,10 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
       if (!r.ok || data?.error) {
         setErr(data?.error || "Something went wrong — try again in a moment.");
       } else {
-        setAnswer(data.answer || "");
-        if (readAloud && data.answer) speak(data.answer);
+        // Strip any markdown bold/italic markers — we render plain text.
+        const clean = String(data.answer || "").replace(/\*\*|__/g, "");
+        setAnswer(clean);
+        if (readAloud && clean) speak(clean);
         requestAnimationFrame(() => {
           answerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
