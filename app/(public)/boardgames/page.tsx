@@ -1,20 +1,29 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PageHero from "@/components/PageHero";
 import { useContent } from "@/lib/content";
 import {
+  BOARD_GAMES,
   DIFFICULTY_ORDER,
   DIFFICULTY_LABEL,
-  DIFFICULTY_BLURB,
+  DIFFICULTY_COLOR,
+  GENRE_ORDER,
+  GENRE_LABEL,
+  GENRE_EMOJI,
   gamesByDifficulty,
+  basePos,
   type BoardGame,
+  type Difficulty,
+  type Genre,
 } from "@/lib/boardGames";
 
-// /boardgames — the games on our shelves, split Easy / Medium / Hard, each with
-// a rules link, plus a "Don't know the rules?" helper: pick a game, ask by
-// typing or voice, Claude answers (boardgame-rules edge function). Founder 14
-// Dec 2026.
+// /boardgames — the games on our shelves as an interactive scatter map (founder
+// 14 Dec 2026, inspired by everynoise.com): every game is a label placed by how
+// big a group it suits (×-axis) and how long it runs (y-axis), coloured by
+// difficulty. Tabs filter by difficulty; chips toggle genres on/off. Tap a game
+// for its details + a jump into the "Don't know the rules?" helper (voice or
+// typed, answered by the boardgame-rules edge function).
 
 const SUPA = "https://rntcujcpsozvuxvmlejv.supabase.co";
 const YELLOW = "#E8C547";
@@ -24,14 +33,14 @@ export default function BoardGamesPage() {
   const title = useContent("boardgames.title", "Board Games");
   const intro = useContent(
     "boardgames.intro",
-    "Dozens of games on the shelves — grab one at the bar. Don't know the rules? Ask our helper: pick a game and ask away, by typing or by voice. The full list is below.",
+    "Dozens of games on the shelves — grab one at the bar. Find one on the map below: left to right is group size, top to bottom is how long it takes. Don't know the rules? Tap a game, then ask our helper by typing or by voice.",
   );
 
   const [game, setGame] = useState("");
   const questionRef = useRef<HTMLTextAreaElement>(null);
 
-  // Tap "Ask the rules helper" on a card → preselect that game, reveal and
-  // scroll the helper into view (block:center + rAF per the house UX rule).
+  // Tap "Ask the rules helper" → preselect that game, reveal and scroll the
+  // helper into view (block:center + rAF per the house UX rule).
   function askAbout(name: string) {
     setGame(name);
     requestAnimationFrame(() => {
@@ -62,74 +71,357 @@ export default function BoardGamesPage() {
 
       <RulesHelper game={game} setGame={setGame} questionRef={questionRef} />
 
-      <section className="px-6 pb-20 pt-4">
-        <div className="mx-auto max-w-5xl">
-          <h2
-            className="mb-5 font-display text-2xl uppercase tracking-wider sm:text-3xl"
-            style={{ color: YELLOW }}
-          >
-            All our games
-          </h2>
-          {DIFFICULTY_ORDER.map((d, i) => {
-            const games = gamesByDifficulty(d);
-            if (games.length === 0) return null;
-            return (
-              <details
-                key={d}
-                open={i === 0}
-                className="group mb-4 overflow-hidden rounded-xl border border-cream/15 bg-white/5"
-              >
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
-                  <span className="flex flex-col sm:flex-row sm:items-baseline sm:gap-3">
-                    <span
-                      className="font-display text-2xl uppercase tracking-wider sm:text-3xl"
-                      style={{ color: YELLOW }}
-                    >
-                      {DIFFICULTY_LABEL[d]}
-                    </span>
-                    <span className="text-sm text-cream/55">{DIFFICULTY_BLURB[d]}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-3">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-cream/45">
-                      {games.length} games
-                    </span>
-                    <span className="text-lg text-cream/50 transition-transform group-open:rotate-90">
-                      ▸
-                    </span>
-                  </span>
-                </summary>
-                <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-3">
-                  {games.map((gm) => (
-                    <GameCard key={gm.id} game={gm} onAsk={() => askAbout(gm.name)} />
-                  ))}
-                </div>
-              </details>
-            );
-          })}
-        </div>
-      </section>
+      <GamesMap onAsk={askAbout} />
     </main>
   );
 }
 
-function GameCard({ game, onAsk }: { game: BoardGame; onAsk: () => void }) {
-  return (
-    <div className="flex flex-col rounded-xl border border-cream/15 bg-white/5 p-4">
-      <h3 className="font-display text-xl leading-tight text-cream">{game.name}</h3>
-      <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-cream/45">
-        {game.players} players · {game.time}
-      </p>
-      <p className="mt-2 text-sm leading-snug text-cream/70">{game.blurb}</p>
+// ---------- The interactive scatter map ----------
+type Dims = { w: number; h: number };
 
-      {/* What's in the box — click to open the checklist, so a customer can
-          check nothing's missing and staff can check a returned box. */}
+// De-overlap the games on a plane of w×h pixels. Each game starts at its base
+// position (players × time) and gets nudged apart from its neighbours so no two
+// labels sit on top of each other. Runs over ALL games so positions stay put
+// when filters change (filtering only dims the out-of-scope labels).
+function layoutGames(w: number, h: number, fontPx: number): Map<string, { left: number; top: number }> {
+  const pad = 6;
+  const pts = BOARD_GAMES.map((gm) => {
+    const b = basePos(gm);
+    return {
+      id: gm.id,
+      x: b.x * w,
+      y: b.y * h,
+      hw: (gm.name.length * fontPx * 0.54 + 16) / 2,
+      hh: fontPx * 0.95,
+    };
+  });
+  for (let iter = 0; iter < 90; iter++) {
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        const a = pts[i];
+        const b = pts[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const ox = a.hw + b.hw + 5 - Math.abs(dx);
+        const oy = a.hh + b.hh + 4 - Math.abs(dy);
+        if (ox > 0 && oy > 0) {
+          if (ox < oy) {
+            const s = ((dx < 0 ? -1 : 1) * ox) / 2;
+            a.x -= s;
+            b.x += s;
+          } else {
+            const s = ((dy < 0 ? -1 : 1) * oy) / 2;
+            a.y -= s;
+            b.y += s;
+          }
+        }
+      }
+    }
+    for (const p of pts) {
+      p.x = Math.max(p.hw + pad, Math.min(w - p.hw - pad, p.x));
+      p.y = Math.max(p.hh + pad, Math.min(h - p.hh - pad, p.y));
+    }
+  }
+  const out = new Map<string, { left: number; top: number }>();
+  for (const p of pts) out.set(p.id, { left: (p.x / w) * 100, top: (p.y / h) * 100 });
+  return out;
+}
+
+function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
+  const planeRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState<Dims>({ w: 0, h: 0 });
+  const [diff, setDiff] = useState<Difficulty | "all">("all");
+  const [genresOff, setGenresOff] = useState<Set<Genre>>(new Set());
+  const [selected, setSelected] = useState<BoardGame | null>(null);
+
+  // Measure the plane so the de-overlap uses real pixels — this is what makes it
+  // work on a phone: fewer pixels → the same spreading maths just packs tighter,
+  // and filtering opens it back up. Debounced to the next frame.
+  useEffect(() => {
+    const el = planeRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        setDims({ w: el.clientWidth, h: el.clientHeight });
+      });
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
+  const fontPx = dims.w > 0 && dims.w < 560 ? 10 : 12.5;
+  const positions = useMemo(
+    () => (dims.w > 40 && dims.h > 40 ? layoutGames(dims.w, dims.h, fontPx) : null),
+    [dims.w, dims.h, fontPx],
+  );
+
+  const isActive = (gm: BoardGame) =>
+    (diff === "all" || gm.difficulty === diff) && !genresOff.has(gm.genre);
+
+  const activeCount = BOARD_GAMES.filter(isActive).length;
+
+  function toggleGenre(gn: Genre) {
+    setGenresOff((prev) => {
+      const next = new Set(prev);
+      next.has(gn) ? next.delete(gn) : next.add(gn);
+      return next;
+    });
+  }
+
+  // Keep the selection valid when filters change.
+  useEffect(() => {
+    if (selected && !isActive(selected)) setSelected(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diff, genresOff]);
+
+  return (
+    <section className="px-5 pb-20 pt-2 sm:px-6">
+      <div className="mx-auto max-w-5xl">
+        <h2
+          className="mb-4 font-display text-2xl uppercase tracking-wider sm:text-3xl"
+          style={{ color: YELLOW }}
+        >
+          All our games
+        </h2>
+
+        {/* Difficulty tabs */}
+        <div className="flex flex-wrap gap-2">
+          <Tab active={diff === "all"} onClick={() => setDiff("all")}>
+            All <span className="opacity-60">· {BOARD_GAMES.length}</span>
+          </Tab>
+          {DIFFICULTY_ORDER.map((d) => (
+            <Tab
+              key={d}
+              active={diff === d}
+              color={DIFFICULTY_COLOR[d]}
+              onClick={() => setDiff((cur) => (cur === d ? "all" : d))}
+            >
+              <span
+                className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full align-middle"
+                style={{ background: DIFFICULTY_COLOR[d] }}
+              />
+              {DIFFICULTY_LABEL[d]}
+              <span className="opacity-60"> · {gamesByDifficulty(d).length}</span>
+            </Tab>
+          ))}
+        </div>
+
+        {/* Genre on/off chips */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {GENRE_ORDER.map((gn) => {
+            const on = !genresOff.has(gn);
+            return (
+              <button
+                key={gn}
+                type="button"
+                onClick={() => toggleGenre(gn)}
+                aria-pressed={on}
+                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  on
+                    ? "border-cream/30 bg-white/10 text-cream"
+                    : "border-cream/10 bg-transparent text-cream/35 line-through"
+                }`}
+              >
+                <span aria-hidden className="mr-1">
+                  {GENRE_EMOJI[gn]}
+                </span>
+                {GENRE_LABEL[gn]}
+              </button>
+            );
+          })}
+          {genresOff.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setGenresOff(new Set())}
+              className="rounded-full px-2.5 py-1.5 text-xs font-semibold text-cream/55 underline hover:text-cream"
+            >
+              reset
+            </button>
+          )}
+        </div>
+
+        <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-cream/45">
+          Showing {activeCount} of {BOARD_GAMES.length} · tap a game for the rules
+        </p>
+
+        {/* The plane */}
+        <div
+          ref={planeRef}
+          className="relative mt-2 w-full overflow-hidden rounded-2xl border border-cream/10 bg-black/50"
+          style={{ aspectRatio: dims.w > 0 && dims.w < 560 ? "3 / 4" : "16 / 9" }}
+        >
+          {/* faint centre cross + axis hints (don't catch taps) */}
+          <div className="pointer-events-none absolute inset-0 select-none">
+            <div className="absolute left-1/2 top-0 h-full w-px bg-cream/5" />
+            <div className="absolute left-0 top-1/2 h-px w-full bg-cream/5" />
+            <span className="absolute left-2 top-2 text-[10px] font-semibold uppercase tracking-wider text-cream/25">
+              ↑ quick
+            </span>
+            <span className="absolute bottom-2 left-2 text-[10px] font-semibold uppercase tracking-wider text-cream/25">
+              ↓ settle in
+            </span>
+            <span className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] font-semibold uppercase tracking-wider text-cream/25">
+              few players → big group
+            </span>
+          </div>
+
+          {positions &&
+            BOARD_GAMES.map((gm) => {
+              const pos = positions.get(gm.id);
+              if (!pos) return null;
+              const active = isActive(gm);
+              const isSel = selected?.id === gm.id;
+              return (
+                <button
+                  key={gm.id}
+                  type="button"
+                  onClick={() => active && setSelected(gm)}
+                  tabIndex={active ? 0 : -1}
+                  aria-hidden={!active}
+                  title={active ? `${gm.name} — ${gm.players} players · ${gm.time}` : undefined}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md px-1.5 py-0.5 font-display uppercase leading-none tracking-tight transition-all duration-200"
+                  style={{
+                    left: `${pos.left}%`,
+                    top: `${pos.top}%`,
+                    fontSize: `${fontPx}px`,
+                    color: active ? DIFFICULTY_COLOR[gm.difficulty] : "rgba(245,240,230,0.9)",
+                    opacity: active ? 1 : 0.1,
+                    pointerEvents: active ? "auto" : "none",
+                    zIndex: isSel ? 30 : active ? 10 : 1,
+                    background: isSel ? DIFFICULTY_COLOR[gm.difficulty] : "transparent",
+                    transform: `translate(-50%, -50%) scale(${isSel ? 1.18 : 1})`,
+                    boxShadow: isSel ? "0 2px 12px rgba(0,0,0,0.6)" : "none",
+                    filter: isSel ? "none" : undefined,
+                  }}
+                >
+                  <span style={{ color: isSel ? "#0d0d0f" : undefined }}>{gm.name}</span>
+                </button>
+              );
+            })}
+
+          {!positions && (
+            <div className="absolute inset-0 flex items-center justify-center text-sm text-cream/40">
+              Loading the map…
+            </div>
+          )}
+        </div>
+
+        {/* legend */}
+        <div className="mt-3 flex flex-wrap gap-4 text-xs text-cream/55">
+          {DIFFICULTY_ORDER.map((d) => (
+            <span key={d} className="flex items-center gap-1.5">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-full"
+                style={{ background: DIFFICULTY_COLOR[d] }}
+              />
+              {DIFFICULTY_LABEL[d]}
+            </span>
+          ))}
+        </div>
+
+        {/* selected-game detail */}
+        {selected && (
+          <GameDetail
+            game={selected}
+            onClose={() => setSelected(null)}
+            onAsk={() => onAsk(selected.name)}
+          />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Tab({
+  active,
+  color,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  color?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
+        active ? "text-forest" : "text-cream/75 hover:text-cream"
+      }`}
+      style={{
+        background: active ? color || YELLOW : "rgba(255,255,255,0.05)",
+        borderColor: active ? color || YELLOW : "rgba(245,240,230,0.2)",
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function GameDetail({
+  game,
+  onClose,
+  onAsk,
+}: {
+  game: BoardGame;
+  onClose: () => void;
+  onAsk: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    requestAnimationFrame(() =>
+      ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+    );
+  }, [game.id]);
+
+  return (
+    <div
+      ref={ref}
+      className="scroll-mt-24 mt-5 rounded-2xl border p-5 sm:p-6"
+      style={{ borderColor: `${DIFFICULTY_COLOR[game.difficulty]}66`, background: "rgba(255,255,255,0.04)" }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="font-display text-2xl leading-tight text-cream">{game.name}</h3>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span
+              className="rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-forest"
+              style={{ background: DIFFICULTY_COLOR[game.difficulty] }}
+            >
+              {DIFFICULTY_LABEL[game.difficulty]}
+            </span>
+            <span className="rounded-full border border-cream/20 px-2.5 py-1 text-[11px] font-semibold text-cream/75">
+              {GENRE_EMOJI[game.genre]} {GENRE_LABEL[game.genre]}
+            </span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-cream/50">
+              {game.players} players · {game.time}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="shrink-0 rounded-full border border-cream/20 px-2.5 py-1 text-sm text-cream/60 hover:text-cream"
+        >
+          ✕
+        </button>
+      </div>
+
+      <p className="mt-3 text-[15px] leading-snug text-cream/80">{game.blurb}</p>
+
       {game.components.length > 0 && (
-        <details className="group mt-3 border-t border-cream/10 pt-3">
+        <details className="group mt-4 border-t border-cream/10 pt-3">
           <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-cream/70 hover:text-cream [&::-webkit-details-marker]:hidden">
             <span>📦 What's in the box</span>
-            <span className="text-xs text-cream/45 transition-transform group-open:rotate-90">
-              ▸
-            </span>
+            <span className="text-xs text-cream/45 transition-transform group-open:rotate-90">▸</span>
           </summary>
           <ul className="mt-2 space-y-1.5">
             {game.components.map((c, i) => (
@@ -142,13 +434,19 @@ function GameCard({ game, onAsk }: { game: BoardGame; onAsk: () => void }) {
             ))}
           </ul>
           <p className="mt-2 text-[11px] text-cream/40">
-            Counts can vary by edition — give us a shout at the bar if something's
-            missing.
+            Counts can vary by edition — give us a shout at the bar if something's missing.
           </p>
         </details>
       )}
 
-      <div className="mt-3 flex items-center gap-4 text-sm">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={onAsk}
+          className="rounded-full bg-plonkYellow px-5 py-2.5 font-display text-base uppercase tracking-wide text-forest transition hover:brightness-110"
+        >
+          🎲 Ask the rules helper
+        </button>
         <a
           href={game.rulesUrl}
           target="_blank"
@@ -158,13 +456,6 @@ function GameCard({ game, onAsk }: { game: BoardGame; onAsk: () => void }) {
         >
           Rules ↗
         </a>
-        <button
-          type="button"
-          onClick={onAsk}
-          className="font-semibold text-cream/70 hover:text-cream"
-        >
-          🎲 Ask the helper
-        </button>
       </div>
     </div>
   );
@@ -252,7 +543,6 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
       if (!r.ok || data?.error) {
         setErr(data?.error || "Something went wrong — try again in a moment.");
       } else {
-        // Strip any markdown bold/italic markers — we render plain text.
         const clean = String(data.answer || "").replace(/\*\*|__/g, "");
         setAnswer(clean);
         if (readAloud && clean) speak(clean);
