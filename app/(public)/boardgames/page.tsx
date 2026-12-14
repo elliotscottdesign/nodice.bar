@@ -36,7 +36,7 @@ export default function BoardGamesPage() {
   const title = useContent("boardgames.title", "Board Games");
   const intro = useContent(
     "boardgames.intro",
-    "Dozens of games on the shelves — grab one at the bar. Find one on the map below: left to right is group size, top to bottom is how long it takes. Don't know the rules? Tap a game, then ask our helper by typing or by voice.",
+    "Dozens of games on the shelves — grab one at the bar. Browse them by difficulty below, or open the map to see them by group size and play time. Don't know the rules? Tap a game, then ask our helper by typing or by voice.",
   );
 
   const [game, setGame] = useState("");
@@ -157,6 +157,8 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   const [diff, setDiff] = useState<Difficulty | "all">("all");
   const [genresOff, setGenresOff] = useState<Set<Genre>>(new Set());
   const [selected, setSelected] = useState<BoardGame | null>(null);
+  // Default to the familiar lists; the scatter map is an openable alternative.
+  const [view, setView] = useState<"list" | "map">("list");
 
   // Measure the plane so the de-overlap uses real pixels — this is what makes it
   // work on a phone: fewer pixels → the same spreading maths just packs tighter,
@@ -176,7 +178,8 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, []);
+    // Re-attach when the map view mounts (the plane only exists in map view).
+  }, [view]);
 
   const fontPx = dims.w > 0 && dims.w < 560 ? 12.5 : 16;
   const positions = useMemo(
@@ -206,12 +209,37 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   return (
     <section className="px-5 pb-20 pt-2 sm:px-6">
       <div className="mx-auto max-w-5xl">
-        <h2
-          className="mb-4 font-display text-2xl uppercase tracking-wider sm:text-3xl"
-          style={{ color: YELLOW }}
-        >
-          All our games
-        </h2>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2
+            className="font-display text-2xl uppercase tracking-wider sm:text-3xl"
+            style={{ color: YELLOW }}
+          >
+            All our games
+          </h2>
+          {/* Lists (default) / Map view toggle */}
+          <div className="flex shrink-0 rounded-full border border-cream/15 p-1">
+            <button
+              type="button"
+              onClick={() => setView("list")}
+              aria-pressed={view === "list"}
+              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                view === "list" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
+              }`}
+            >
+              ☰ Lists
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("map")}
+              aria-pressed={view === "map"}
+              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                view === "map" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
+              }`}
+            >
+              ✦ Map
+            </button>
+          </div>
+        </div>
 
         {/* Difficulty tabs */}
         <div className="flex flex-wrap gap-2">
@@ -273,7 +301,8 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
           Showing {activeCount} of {BOARD_GAMES.length} · tap a game for the rules
         </p>
 
-        {/* The plane */}
+        {/* The scatter plane (map view only) */}
+        {view === "map" ? (
         <div
           ref={planeRef}
           className="relative mt-2 w-full overflow-hidden rounded-2xl border border-cream/10 bg-black/50"
@@ -342,6 +371,58 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
             </div>
           )}
         </div>
+        ) : (
+          /* Colour-coded lists (default view) */
+          <div className="mt-2 space-y-8">
+            {DIFFICULTY_ORDER.filter((d) => diff === "all" || diff === d).map((d) => {
+              const games = gamesByDifficulty(d).filter((gm) => !genresOff.has(gm.genre));
+              if (games.length === 0) return null;
+              return (
+                <div key={d}>
+                  <h3
+                    className="mb-3 flex items-center gap-2 font-display text-xl uppercase tracking-wider"
+                    style={{ color: DIFFICULTY_COLOR[d] }}
+                  >
+                    <span
+                      className="inline-block h-3 w-3 rounded-full"
+                      style={{ background: DIFFICULTY_COLOR[d] }}
+                    />
+                    {DIFFICULTY_LABEL[d]}
+                    <span className="text-sm font-semibold text-cream/40">· {games.length}</span>
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    {games.map((gm) => {
+                      const isSel = selected?.id === gm.id;
+                      return (
+                        <button
+                          key={gm.id}
+                          type="button"
+                          onClick={() => setSelected(gm)}
+                          className="rounded-xl border bg-white/5 p-3 text-left transition hover:bg-white/10"
+                          style={{
+                            borderColor: isSel ? DIFFICULTY_COLOR[d] : "rgba(245,240,230,0.12)",
+                            borderLeftWidth: 3,
+                            borderLeftColor: DIFFICULTY_COLOR[d],
+                          }}
+                        >
+                          <div
+                            className="font-display text-base uppercase leading-tight tracking-tight"
+                            style={{ color: DIFFICULTY_COLOR[d] }}
+                          >
+                            {gm.name}
+                          </div>
+                          <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-cream/45">
+                            {gm.players} · {gm.time}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* legend */}
         <div className="mt-3 flex flex-wrap gap-4 text-xs text-cream/55">
