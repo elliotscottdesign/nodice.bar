@@ -13,6 +13,8 @@ import {
   GENRE_EMOJI,
   gamesByDifficulty,
   basePos,
+  bggUrl,
+  GAME_DESCRIPTIONS,
   type BoardGame,
   type Difficulty,
   type Genre,
@@ -444,7 +446,9 @@ function GameDetail({
         </button>
       </div>
 
-      <p className="mt-3 text-[15px] leading-snug text-cream/80">{game.blurb}</p>
+      <p className="mt-3 text-[15px] leading-relaxed text-cream/80">
+        {GAME_DESCRIPTIONS[game.id] ?? game.blurb}
+      </p>
 
       {game.components.length > 0 && (
         <details className="group mt-4 border-t border-cream/10 pt-3">
@@ -484,6 +488,14 @@ function GameDetail({
           style={{ color: YELLOW }}
         >
           Rules ↗
+        </a>
+        <a
+          href={bggUrl(game.name)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-cream/70 underline hover:text-cream"
+        >
+          BoardGameGeek ↗
         </a>
       </div>
     </div>

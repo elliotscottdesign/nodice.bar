@@ -46,6 +46,71 @@ export function rulesSearchUrl(name: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(`${name} board game rules`)}`;
 }
 
+// A BoardGameGeek link — a search for the game, so it lands on the right entry
+// whatever the exact edition we hold (most of our games are on BGG; the few
+// that aren't just show the closest matches). The detail card uses this for the
+// "BoardGameGeek ↗" link alongside the fuller description below.
+export function bggUrl(name: string): string {
+  return `https://boardgamegeek.com/geeksearch.php?action=search&objecttype=boardgame&q=${encodeURIComponent(name)}`;
+}
+
+// A fuller description per game (what it is + how it plays), shown on the detail
+// card — richer than the one-line blurb. Written to match the game's own
+// BoardGameGeek summary; the card links through to the full BGG page. Edit any
+// here (keyed by game id) and it ships.
+export const GAME_DESCRIPTIONS: Record<string, string> = {
+  uno: "The fast, loud classic. Match the top card by colour or number, drop Skips, Reverses and Draw Twos to sabotage the next player, and shout 'UNO!' on your second-to-last card. First to empty their hand wins the round.",
+  dominoes: "Lay your tiles end to end, matching the numbers, and be first to play all your dominoes — or block the game so you're left holding the fewest spots. Simple to learn and endlessly re-playable.",
+  "connect-4": "A two-player race to line up four of your discs in a row — up, across or diagonally — while blocking your opponent trying to do the same. Quick, tactical and satisfyingly simple.",
+  jenga: "Build the tower, then take turns pulling out a block and balancing it on top. Steady hands win; whoever topples it loses. Tense, giggly and over in minutes.",
+  "snakes-ladders": "Roll the die and race up the board — ladders shoot you forward, snakes drag you back down. Pure luck and perfect for all ages. First to the top wins.",
+  "herd-mentality": "Answer each question the way you think everyone else will. Match the majority and you score; give the odd answer out and you're stuck with the Pink Cow. A loud, easy crowd-pleaser.",
+  articulate: "Describe as many words as you can for your team to guess before the timer runs out — without saying the word itself. Race around the board across six categories. Fast, funny and competitive.",
+  pictionary: "Draw the word on your card so your team can guess it — no letters, no numbers, no talking. Race the sand timer around the board. Chaos and terrible drawings guaranteed.",
+  "cards-against-humanity": "The notorious adults-only party game: fill in the blank on the black card with the most outrageous white card in your hand. The funniest (or filthiest) answer wins the round. Not for the easily offended. (18+)",
+  "exploding-kittens": "Card-game Russian roulette with kittens. Draw cards until someone pulls an Exploding Kitten and blows up — unless they can defuse it. Use Skips, Attacks and See-the-Futures to force everyone else to draw. Last player standing wins.",
+  "trivial-pursuit": "The definitive trivia game. Move around the board answering questions across six colour-coded categories, collecting a wedge for each. Fill your wheel and reach the centre to win. Great for a mixed-knowledge crowd.",
+  qi: "Trivia with a twist, from the TV show: the obvious answer is usually wrong and loses you points, while the quirky, genuinely interesting answer scores. Rewards curiosity over cramming.",
+  "shut-the-box": "An old pub favourite. Roll the dice and flip down number tiles that add up to your roll, trying to close the whole box. Lowest remaining total wins the round. Quick, solo-friendly and moreish.",
+  dixit: "Give a cryptic clue — a word, phrase or sound — for one of your dreamlike illustrated cards. You score when some, but not all, of the table guess which card is yours. Beautiful, imaginative and gently competitive.",
+  "bad-medicine": "Invent and pitch a ridiculous new wonder-drug to cure a bizarre ailment, mixing silly ingredients into the best-sounding remedy. Whoever pitches the most convincing nonsense wins. Fast and very funny.",
+  "lego-minotaurus": "A LEGO roll-and-move adventure: build the board, then race your heroes through a shifting maze to the centre, dodging the minotaur and rebuilding walls to block your rivals. Easy family fun.",
+
+  catan: "The modern classic of trade and expansion. Gather brick, wood, wheat, ore and sheep, build roads, settlements and cities, and haggle with rivals to reach ten victory points first — all while the robber lurks. Different every game.",
+  "ticket-to-ride": "Collect matching train cards to claim railway routes across the map, racing to connect the cities on your secret destination tickets. Simple rules, sharp competition for the routes you both need.",
+  carcassonne: "Build a medieval landscape one tile at a time — roads, cities, fields and monasteries — and place your meeples as knights, farmers and monks to score the features you complete. Easy to learn, deep to master.",
+  azul: "Draft beautiful tiles from the factory displays and lay them on your board to build a mosaic, scoring for patterns and completed rows. Take too many and the overflow costs you. Elegant, tactical and gorgeous.",
+  jaipur: "A tense two-player duel of market trading: collect and sell goods at the best price, round up camels and grab the bonus tokens before your opponent. Best of three rounds. Quick, clever and ruthless.",
+  splendor: "Collect gem tokens to buy development cards that give permanent discounts and attract wealthy nobles. Build the most efficient engine to reach 15 prestige first. Simple to teach, deeply satisfying.",
+  "7-wonders-duel": "A two-player head-to-head: draft cards across three ages to build your city and your wonders. Win outright by overrunning your rival militarily or cornering science — or on points if neither lands. Tense and strategic.",
+  cluedo: "The classic whodunit. Move through the mansion gathering clues to deduce who did it, with which weapon and in which room. First to crack all three correctly wins. Pure deduction.",
+  monopoly: "The infamous property game: buy, rent and build streets, bankrupt your friends and talk your way through dodgy deals. Last player with money wins — if you're all still speaking. Set aside an evening.",
+  labyrinth: "Slide a row of the ever-shifting maze each turn to open (or block) paths, racing to reach your secret treasures and get back home first. Simple to grasp, sneakily tactical.",
+  coup: "A game of bluff and nerve. Claim the powers of characters you may or may not actually hold, bluff your way to coins and coups, and knock out your rivals' hidden influence. Last player with a card wins. Fast and vicious.",
+  avalon: "A hidden-role game of trust and treachery: loyal servants of Arthur try to pass quests while hidden spies sabotage them, with Merlin secretly knowing all. Argue, accuse and work out who's lying. Brilliant with a big group.",
+  munchkin: "A tongue-in-cheek dungeon crawl: kick down doors, fight monsters, grab loot and level up — while backstabbing your friends and loading the fights against them. First to level 10 wins. Chaotic and funny.",
+  "small-world": "Pick a fantasy race with a special power, conquer as much of the too-small map as you can, then send them into decline and grab a fresh race to keep scoring. Clever area-control with a light, fast touch.",
+  quacks: "A push-your-luck 'bag-building' game: draw ingredient chips to brew your potion, but go one chip too far and it blows up. Balance greed against risk over the rounds to score the most. Thrilling and tense.",
+  scrabble: "The word classic. Lay tiles to build interlocking words on the board, chasing premium squares and big-scoring letters. Vocabulary and tactics both matter. A proper brain-stretcher.",
+  "men-at-work": "A dexterity game on a building site: stack girders, bricks and workers into precarious structures as the challenge cards dictate, without toppling anything or dropping a worker. Steady hands and nerve required.",
+  "boss-monster": "Play the video-game villain: build a side-scrolling dungeon of rooms to lure in and destroy the heroes before they reach your lair. First boss to bank ten souls wins. A nostalgic, spiteful card game.",
+  zombies: "Fight through a zombie-infested town, tile by tile, blasting the undead and racing your rivals to the helipad — or to rack up the most kills. Dice, cards and plenty of carnage.",
+  "pirates-cove": "Sail the seas as rival pirate captains, upgrading your ship, battling for legendary treasure and burying your gold. Outgun or outwit the others over the voyages to become the most infamous. Swashbuckling fun.",
+  london: "Rebuild London across the centuries: play cards to construct the city, run your boroughs and keep poverty down while chasing wealth and points. A thinky, card-driven city-builder.",
+
+  chess: "The timeless game of pure strategy. Two armies, no luck — outmanoeuvre your opponent across the 64 squares and trap their king in checkmate. Minutes to learn, a lifetime to master.",
+  draughts: "Also known as checkers: slide your pieces diagonally, jump to capture your opponent's, and crown a piece 'king' when it reaches the far side. Simple rules, sharp tactics.",
+  backgammon: "One of the oldest games in the world. Race your checkers around and off the board on the roll of the dice, hitting and blocking your opponent, with the doubling cube raising the stakes. Luck and skill in balance.",
+  pandemic: "A fully co-operative game: your team of specialists races around the globe treating outbreaks and researching cures for four diseases before they spiral out of control. You all win or lose together. Tense and brilliant.",
+  "power-grid": "Bid for power plants, buy the coal, oil, gas and uranium to run them, and expand your network to supply the most cities — all while resource prices shift with demand. A meaty economic strategy game.",
+  ludwig: "Build a gloriously eccentric castle room by room, buying tiles from a rival-run market and scoring for how you arrange stairs, halls and odd little chambers. Clever tile-laying, full of character.",
+  lotr: "A co-operative trek through Tolkien's world: the hobbits work together to carry the One Ring to Mount Doom, resisting Sauron's corruption across a series of scenario boards. Atmospheric and genuinely tough.",
+  "merchants-marauders": "Sail the Caribbean to trade goods honestly or turn pirate and plunder — upgrading your ship, dodging the navy and chasing glory and gold. An epic, swingy adventure. Settle in for a long session.",
+  sapiens: "Lead your prehistoric tribe to survive and thrive: gather resources, migrate across the land and develop faster than rival clans. A strategic game of early-human expansion.",
+  "rallyman-gt": "A press-your-luck racing game: roll gear dice to push your car faster around the circuit, but over-cook a corner and you'll spin or stall. Risk versus speed, lap after lap.",
+  junta: "A darkly comic game of banana-republic politics: as corrupt ministers you scheme to grab the biggest slice of the foreign-aid budget, stash it in your Swiss account and survive coups and assassinations. The richest survivor wins.",
+};
+
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
   easy: "Easy to pick up",
   medium: "Medium",
