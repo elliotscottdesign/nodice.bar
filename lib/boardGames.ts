@@ -41,6 +41,14 @@ export type BoardGame = {
   components: string[];
 };
 
+// Resolve a game's stable id from its display name (used when the rules helper
+// sends its question — the knowledge base is keyed by id, not name).
+export function idForName(name: string): string {
+  const n = name.trim().toLowerCase();
+  const hit = BOARD_GAMES.find((g) => g.name.toLowerCase() === n);
+  return hit ? hit.id : "";
+}
+
 // A rules link that always resolves — a web search scoped to the game's rules.
 export function rulesSearchUrl(name: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(`${name} board game rules`)}`;

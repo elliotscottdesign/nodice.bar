@@ -14,6 +14,7 @@
 // =============================================================
 
 import { jsonResponse, handlePreflight } from "../_shared/cors.ts";
+import { rulesFor } from "./rules.ts";
 
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const MODEL = "claude-haiku-5-5";
@@ -60,29 +61,46 @@ Deno.serve(async (req) => {
     );
   }
 
-  let b: { game?: string; question?: string };
+  let b: { game?: string; gameId?: string; question?: string };
   try {
     b = await req.json();
   } catch {
     return jsonResponse({ error: "Invalid JSON body" }, { status: 400 });
   }
   const game = (b.game ?? "").trim().slice(0, MAX_GAME);
+  const gameId = (b.gameId ?? "").trim().slice(0, MAX_GAME);
   const question = (b.question ?? "").trim().slice(0, MAX_QUESTION);
   if (!game) return jsonResponse({ error: "Pick a game first." }, { status: 400 });
   if (!question) return jsonResponse({ error: "Ask a question about the rules." }, { status: 400 });
 
-  const system =
+  // The "games brain": a curated, grounded rules sheet for this game. When we
+  // have one, the AI must answer FROM it rather than its own memory — that is
+  // what keeps the answers accurate.
+  const sheet = rulesFor(gameId);
+
+  const base =
     `You are a friendly board-game rules helper at No Dice, a bar + games venue in ` +
     `London Fields, Hackney. A customer is playing "${game}" and has a rules question. ` +
-    `Answer ONLY about how to play ${game} — its rules, setup, turn order, scoring, winning, ` +
+    `Answer ONLY about how to play ${game} — its rules, setup, turn order, scoring, winning ` +
     `and common edge cases. Be clear and concise: a short paragraph or a few bullet points, ` +
-    `British English, warm but to the point. If the game has several editions or variants, ` +
-    `answer for the standard base game and note that briefly. If you are not certain of a ` +
-    `specific rule for this exact game, say so plainly and give the usual convention rather ` +
-    `than inventing a precise rule — and suggest checking the rulebook in the box. If the ` +
-    `question is not about playing ${game} (or not about a board game at all), politely say ` +
-    `you can only help with the game's rules and invite a rules question instead. Never ` +
-    `discuss anything unrelated to board-game rules.`;
+    `British English, warm but to the point. If the question is not about playing ${game} ` +
+    `(or not about a board game at all), politely say you can only help with the game's ` +
+    `rules and invite a rules question instead. Never discuss anything unrelated to ` +
+    `board-game rules.`;
+
+  const system = sheet
+    ? `${base}\n\n` +
+      `Use the REFERENCE RULES below as your source of truth and answer FROM them. ` +
+      `They describe the standard base game. If the reference does not cover the exact ` +
+      `detail asked, say so plainly, give the usual board-game convention rather than ` +
+      `inventing a precise rule, and suggest checking the rulebook in the box. Do not ` +
+      `contradict the reference. Do not mention "the reference" or "the sheet" to the ` +
+      `customer — just answer naturally.\n\n` +
+      `=== REFERENCE RULES: ${game} ===\n${sheet}\n=== END REFERENCE RULES ===`
+    : `${base} If the game has several editions or variants, answer for the standard base ` +
+      `game and note that briefly. If you are not certain of a specific rule for this exact ` +
+      `game, say so plainly and give the usual convention rather than inventing a precise ` +
+      `rule — and suggest checking the rulebook in the box.`;
 
   let answer = "";
   try {

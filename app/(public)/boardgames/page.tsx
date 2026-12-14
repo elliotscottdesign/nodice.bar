@@ -14,6 +14,7 @@ import {
   gamesByDifficulty,
   basePos,
   bggUrl,
+  idForName,
   GAME_DESCRIPTIONS,
   type BoardGame,
   type Difficulty,
@@ -578,7 +579,7 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
       const r = await fetch(`${SUPA}/functions/v1/boardgame-rules`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ game: g, question: q }),
+        body: JSON.stringify({ game: g, gameId: idForName(g), question: q }),
       });
       const data = await r.json();
       if (!r.ok || data?.error) {
