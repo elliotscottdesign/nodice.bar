@@ -82,6 +82,47 @@ function classify(text: string): Category {
   return "other";
 }
 
+// ─── genre (inbox triage) ────────────────────────────────────
+// Five buckets so the CRM can show only real customer enquiries and keep the
+// rest out of the way (still recorded + labelled in Gmail).
+// SAFETY: when unsure, fall back to "enquiries" — missing a real customer email
+// (hidden) is far worse than a stray ad showing in the enquiry list.
+type Genre = "enquiries" | "operations" | "partnerships" | "advertising" | "spam";
+const GENRE_LABEL: Record<Genre, string> = {
+  enquiries: "CRM/Enquiries",
+  operations: "CRM/Operations",
+  partnerships: "CRM/Partnerships",
+  advertising: "CRM/Advertising",
+  spam: "CRM/Spam",
+};
+function classifyGenre(subject: string, body: string): { genre: Genre; confidence: "high" | "medium" | "low" } {
+  const t = `${subject}\n${body}`.toLowerCase();
+  // obvious junk
+  if (/\b(viagra|cialis|crypto|bitcoin|forex|casino|loan offer|inheritance|lottery|prince|sextortion|gift card claim)\b/.test(t)) return { genre: "spam", confidence: "high" };
+  // a clear customer wanting to visit/book → always an enquiry, even if it
+  // mentions an ops-ish word ("licensed?", "do you deliver?")
+  const customerIntent = /\b(can (i|we)|could (i|we)|i('?m| am| would| 'd| d)|we('?re| are| would| 'd| d)|i'd like|we'd like|looking (to|for)|my (birthday|party|wedding|anniversary|hen|stag)|for \d+\s*(people|guests|of us|pax)|book(ing)? (a|the)?\s*(table|party|event|venue)|a table for|come (in|down|over)|do you (have|take|do|serve|allow))\b/;
+  // near-certain mass-mail markers — decisive (a real person writing in never
+  // has these). Overrides everything but spam.
+  const hardBulk = /(mailchi\.?mp|campaign-archive|list-manage|constantcontact|view this email in your browser|unsubscribe from this list|this is a (marketing|promotional) email|sent to you because you)/;
+  // softer bulk markers — only count when there's no genuine customer intent.
+  const softBulk = /(unsubscribe|view (this|in) (your )?browser|in your browser|you('?re| are) receiving this|email preferences|list-unsubscribe|no longer wish to receive)/;
+  // Specific B2B sales language (a real customer never writes these).
+  const advertising = /(\bseo\b|rank (higher|#?1)|first page of google|increase your (sales|revenue|bookings|traffic)|grow your (business|sales|venue|revenue)|digital marketing|lead generation|our platform|list your (venue|business)|all bookings under one link|book a demo|free trial|\bb2b\b|wholesale enquiry|advertise with (us|you)|advertising opportunit|promote your (venue|business)|guest post|backlink)/;
+  // Specific partnership / collab / press-award language.
+  const partnership = /(collaborat|\bpartnership\b|partner with (us|you)|cross[- ]promot|\binfluencer\b|brand ambassador|sponsorship|sponsor (you|your|us)|nominat|shortlist(ed)? for|affiliate (program|scheme)|feature your venue|press (release|enquiry))/;
+  // Specific back-office / supplier language.
+  const operations = /(\binvoice\b|invoices|statement of account|remittance|purchase order|delivery note|out for delivery|vat return|\bhmrc\b|business rates|payroll|energy (bill|contract)|utility bill|water bill|waste collection|pest control|epos|card machine|insurance (renewal|policy)|draught line)/;
+  if (hardBulk.test(t)) return { genre: "advertising", confidence: "high" };
+  if (advertising.test(t)) return { genre: "advertising", confidence: "medium" };
+  if (partnership.test(t)) return { genre: "partnerships", confidence: "medium" };
+  if (operations.test(t)) return { genre: "operations", confidence: "medium" };
+  if (softBulk.test(t) && !customerIntent.test(t)) return { genre: "advertising", confidence: "low" };
+  // Default: treat as a real enquiry. Safer to show a stray ad in the enquiry
+  // list than to hide a genuine customer (founder: never miss a real enquiry).
+  return { genre: "enquiries", confidence: customerIntent.test(t) ? "high" : "low" };
+}
+
 type Draft = { category: Category; confidence: "high" | "medium" | "low"; needs_review: boolean; subject: string; body: string; found: unknown };
 
 const SIGNOFF = "\n\nAll the best,\nThe No Dice team\nLondon Fields · Hackney";
@@ -271,11 +312,25 @@ Deno.serve(async (req) => {
   const { data: msgs } = await db.from("enquiry_messages").select("subject,body,direction,created_at").eq("enquiry_id", enquiryId).eq("direction", "in").order("created_at", { ascending: false }).limit(1);
   const msg = (msgs || [])[0] || { subject: enq.event_type, body: enq.notes || "" };
 
-  const text = `${msg.subject || ""}\n${msg.body || ""}`;
-  const category = classify(text);
+  const subject = msg.subject || "";
+  const bodyText = msg.body || "";
 
+  // 1) GENRE — sort every email so the CRM shows only real enquiries. Stored on
+  //    every row; the Gmail label name goes back to the scanner to apply.
+  const { genre, confidence: genreConf } = classifyGenre(subject, bodyText);
+  const gmail_label = GENRE_LABEL[genre];
+  if (!dryRun) {
+    await db.from("enquiries").update({ genre, genre_confidence: genreConf }).eq("id", enquiryId);
+  }
+
+  // 2) Only genuine customer enquiries get an auto-draft.
+  if (genre !== "enquiries") {
+    return json({ ok: true, genre, genre_confidence: genreConf, gmail_label, drafted: false, reason: `genre=${genre}` });
+  }
+
+  const category = classify(`${subject}\n${bodyText}`);
   if (category === "other") {
-    return json({ ok: true, category, drafted: false, reason: "no easy-reply category matched" });
+    return json({ ok: true, genre, genre_confidence: genreConf, gmail_label, category, drafted: false, reason: "enquiry, but no easy-reply category matched" });
   }
 
   let draft: Draft;
@@ -284,13 +339,12 @@ Deno.serve(async (req) => {
   else if (category === "booking") draft = await draftBooking(enq, msg);
   else draft = await draftFaq(enq, msg);
 
-  // Only leave a draft when we actually found the answer in our systems.
-  // A category guess with no matching record (a new sales/booking enquiry that
-  // merely mentions "table" or "party") is NOT an easy reply — leave it for a
-  // human rather than drafting a hollow "let me look into it".
+  // Only leave a draft when we actually found the answer in our systems. A
+  // category guess with no matching record (a new sales enquiry that merely
+  // mentions "table"/"party") is NOT an easy reply — leave it for a human.
   const matched = !!(draft.found && (draft.found as any).matched === true);
   if (!matched) {
-    return json({ ok: true, drafted: false, category: draft.category, reason: "classified but no matching record found — left for a human" });
+    return json({ ok: true, genre, genre_confidence: genreConf, gmail_label, drafted: false, category: draft.category, reason: "enquiry, no matching record found — left for a human" });
   }
 
   if (!dryRun) {
@@ -305,5 +359,5 @@ Deno.serve(async (req) => {
     if (upErr) return json({ error: upErr.message }, 500);
   }
 
-  return json({ ok: true, drafted: true, dry_run: dryRun, category: draft.category, confidence: draft.confidence, needs_review: draft.needs_review, subject: draft.subject, body: draft.body, found: draft.found });
+  return json({ ok: true, genre, genre_confidence: genreConf, gmail_label, drafted: true, dry_run: dryRun, category: draft.category, confidence: draft.confidence, needs_review: draft.needs_review, subject: draft.subject, body: draft.body, found: draft.found });
 });
