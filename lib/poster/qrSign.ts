@@ -23,7 +23,7 @@ export type QrSignInput = {
 };
 
 const S = 2000; // square, crisp for screen + a label printer
-const M = 150;
+const M = 70; // tight margin — fill the label, little empty space
 
 function wrapLines(
   ctx: CanvasRenderingContext2D,
@@ -97,7 +97,7 @@ function drawBlackLogo(
   maxW: number,
 ): number {
   const aspect = logo.width / logo.height;
-  const w = Math.min(maxW, S * 0.6);
+  const w = Math.min(maxW, S * 0.5);
   const h = w / aspect;
   const off = document.createElement("canvas");
   off.width = Math.round(w);
@@ -138,37 +138,37 @@ export async function renderQrSign({
   // 1) No Dice logo (or a text fallback)
   if (logo) {
     const h = drawBlackLogo(ctx, logo, S / 2, y, S - 2 * M);
-    y += h + 70;
+    y += h + 24;
   } else {
     const lf = fitText(ctx, "NO DICE", S - 2 * M, 320, 300, 140, 0.92);
     ctx.font = `${lf.size}px "${FONT}"`;
     drawCentred(ctx, lf.lines, lf.size, 0.92, y);
-    y += lf.height + 50;
+    y += lf.height + 24;
   }
 
   // 2) Optional title line
   if ((title || "").trim()) {
-    const tf = fitText(ctx, title.toUpperCase(), S - 2 * M, 300, 220, 90, 0.92);
+    const tf = fitText(ctx, title.toUpperCase(), S - 2 * M, 170, 180, 90, 0.92);
     ctx.fillStyle = BLACK;
     ctx.font = `${tf.size}px "${FONT}"`;
     drawCentred(ctx, tf.lines, tf.size, 0.92, y);
-    y += tf.height + 46;
+    y += tf.height + 14;
   }
 
   // 3) Scan-here caption
   if ((caption || "").trim()) {
-    const cf = fitText(ctx, caption.toUpperCase(), S - 2 * M, 320, 110, 52, 1.1);
+    const cf = fitText(ctx, caption.toUpperCase(), S - 2 * M, 170, 92, 50, 1.05);
     ctx.fillStyle = BLACK;
     ctx.font = `${cf.size}px "${FONT}"`;
-    drawCentred(ctx, cf.lines, cf.size, 1.1, y);
-    y += cf.height + 60;
+    drawCentred(ctx, cf.lines, cf.size, 1.05, y);
+    y += cf.height + 22;
   }
 
-  // 4) QR — fills the space that's left, centred
+  // 4) QR — fills the space that's left, centred, as wide as it can go
   const footerText = (footer || "").trim().toUpperCase();
-  const footerSize = footerText ? 70 : 0;
+  const footerSize = footerText ? 64 : 0;
   const qrTop = y;
-  const qrBottom = S - M - footerSize - (footerText ? 30 : 0);
+  const qrBottom = S - M - footerSize - (footerText ? 24 : 0);
   const qrMax = Math.min(S - 2 * M, qrBottom - qrTop);
   if (qrMax > 200) {
     const mods = qrMatrix(qrUrl || "https://nodice.bar/boardgames");
