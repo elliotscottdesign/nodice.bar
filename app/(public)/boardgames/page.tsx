@@ -79,6 +79,25 @@ export default function BoardGamesPage() {
 // ---------- The interactive scatter map ----------
 type Dims = { w: number; h: number };
 
+// Split a game name across (at most) two balanced lines, so the label reads big
+// without stretching wide. Single-word names stay on one line.
+function wrapName(name: string): string[] {
+  const words = name.split(" ");
+  if (words.length < 2) return [name];
+  let best = [name];
+  let bestScore = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const l1 = words.slice(0, i).join(" ");
+    const l2 = words.slice(i).join(" ");
+    const score = Math.max(l1.length, l2.length);
+    if (score < bestScore) {
+      bestScore = score;
+      best = [l1, l2];
+    }
+  }
+  return best;
+}
+
 // De-overlap the games on a plane of w×h pixels. Each game starts at its base
 // position (players × time) and gets nudged apart from its neighbours so no two
 // labels sit on top of each other. Runs over ALL games so positions stay put
@@ -87,12 +106,14 @@ function layoutGames(w: number, h: number, fontPx: number): Map<string, { left: 
   const pad = 6;
   const pts = BOARD_GAMES.map((gm) => {
     const b = basePos(gm);
+    const lines = wrapName(gm.name);
+    const widest = Math.max(...lines.map((l) => l.length));
     return {
       id: gm.id,
       x: b.x * w,
       y: b.y * h,
-      hw: (gm.name.length * fontPx * 0.54 + 16) / 2,
-      hh: fontPx * 0.95,
+      hw: (widest * fontPx * 0.54 + 14) / 2,
+      hh: (lines.length * fontPx * 1.05) / 2 + 3,
     };
   });
   for (let iter = 0; iter < 90; iter++) {
@@ -154,7 +175,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
     };
   }, []);
 
-  const fontPx = dims.w > 0 && dims.w < 560 ? 10 : 12.5;
+  const fontPx = dims.w > 0 && dims.w < 560 ? 12.5 : 16;
   const positions = useMemo(
     () => (dims.w > 40 && dims.h > 40 ? layoutGames(dims.w, dims.h, fontPx) : null),
     [dims.w, dims.h, fontPx],
@@ -284,7 +305,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
                   tabIndex={active ? 0 : -1}
                   aria-hidden={!active}
                   title={active ? `${gm.name} — ${gm.players} players · ${gm.time}` : undefined}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md px-1.5 py-0.5 font-display uppercase leading-none tracking-tight transition-all duration-200"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-center font-display uppercase leading-[1.03] tracking-tight transition-all duration-200"
                   style={{
                     left: `${pos.left}%`,
                     top: `${pos.top}%`,
@@ -299,7 +320,15 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
                     filter: isSel ? "none" : undefined,
                   }}
                 >
-                  <span style={{ color: isSel ? "#0d0d0f" : undefined }}>{gm.name}</span>
+                  {wrapName(gm.name).map((ln, i) => (
+                    <span
+                      key={i}
+                      className="block whitespace-nowrap"
+                      style={{ color: isSel ? "#0d0d0f" : undefined }}
+                    >
+                      {ln}
+                    </span>
+                  ))}
                 </button>
               );
             })}
