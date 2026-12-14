@@ -48,7 +48,12 @@ export default function BoardGamesPage() {
         eyebrow={eyebrow}
         title={title}
         intro={intro}
-        image={[""]}
+        // Same red rasterised board-games photo the homepage "Board games" card
+        // uses (home.feature3.image). Admins can swap/position it via the hero's
+        // "Manage hero images" (hero.boardgames gallery). Founder 14 Dec 2026.
+        image={[
+          "https://rntcujcpsozvuxvmlejv.supabase.co/storage/v1/object/public/media/page/1780745269306-board-games-rasterized-red.png",
+        ]}
         eyebrowKey="boardgames.eyebrow"
         titleKey="boardgames.title"
         introKey="boardgames.intro"
