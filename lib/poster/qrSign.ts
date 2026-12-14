@@ -13,7 +13,7 @@ import { qrMatrix } from "./qr";
 
 const FONT = "AmsiProCondUltra";
 const BLACK = "#000000";
-const MARGIN = 56;
+const MARGIN = 40;
 
 export type QrSignInput = {
   title?: string; // optional heading above the caption
@@ -75,8 +75,10 @@ export async function renderQrSign({
   await ensureFont();
 
   // ── QR geometry drives the whole width (nothing is wider than the code) ──
+  // A 2-module quiet border (not the textbook 4) keeps the code scannable at
+  // print size while letting the caption sit close to the code (founder).
   const mods = qrMatrix(qrUrl || "https://nodice.bar/boardgames");
-  const QUIET = 4;
+  const QUIET = 2;
   const units = mods.length + QUIET * 2;
   const MODULE = Math.max(10, Math.round(980 / units));
   const qrSize = units * MODULE;
@@ -95,15 +97,17 @@ export async function renderQrSign({
     meas,
     capLines.length ? capLines : [" "],
     contentW,
-    Math.round(qrSize * 0.14),
+    Math.round(qrSize * 0.18),
     36,
   );
   const footerText = (footer || "").trim().toUpperCase();
   const footerSize = footerText ? Math.round(qrSize * 0.07) : 0;
 
-  const gapTitle = titleFit ? Math.round(MARGIN * 0.45) : 0;
-  const gapCap = Math.round(MARGIN * 0.9);
-  const gapFooter = footerText ? Math.round(MARGIN * 0.75) : 0;
+  // Keep the "scan for…" copy tucked right up against the QR (founder, 14 Dec
+  // 2026 — the text should sit close to the code, not float above it).
+  const gapTitle = titleFit ? Math.round(MARGIN * 0.2) : 0;
+  const gapCap = Math.round(MARGIN * 0.18);
+  const gapFooter = footerText ? Math.round(MARGIN * 0.5) : 0;
 
   const H =
     MARGIN +
