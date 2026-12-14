@@ -64,6 +64,7 @@ export default function InfoSignsClient() {
   const [colour, setColour] = useState(DEAL_PALETTE[0].hex);
   const [size, setSize] = useState<SignFormat>("ig");
   const [qrUrl, setQrUrl] = useState("https://nodice.bar/boardgames");
+  const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
   const [treatment, setTreatment] = useState<PosterTreatment>("scatter");
   const [textOnly, setTextOnly] = useState(false);
   const [pic, setPic] = useState<Pic | null>(null);
@@ -76,6 +77,10 @@ export default function InfoSignsClient() {
 
   useEffect(() => {
     ensureFont();
+    // The No Dice wordmark for the square QR sign (drawn solid black).
+    loadImage("/nodice-wordmark.png")
+      .then(setLogoImg)
+      .catch(() => setLogoImg(null));
   }, []);
 
   // Load the picked image once.
@@ -106,8 +111,8 @@ export default function InfoSignsClient() {
           title,
           caption: body,
           footer,
-          colour,
           qrUrl,
+          logo: logoImg,
         });
       }
       if (fmt === "landscape") {
@@ -147,7 +152,7 @@ export default function InfoSignsClient() {
           : null,
       });
     },
-    [title, body, footer, colour, treatment, showPhoto, pic, qrUrl],
+    [title, body, footer, colour, treatment, showPhoto, pic, qrUrl, logoImg],
   );
 
   // Live preview — full-res into the canvas, CSS scales it down so it stays sharp.
@@ -241,7 +246,7 @@ export default function InfoSignsClient() {
             <button
               type="button"
               onClick={() => {
-                setTitle("NO DICE BOARD GAMES");
+                setTitle("Board games");
                 setBody(
                   "Scan here for a full list of games and our Online Rules Helper",
                 );
@@ -284,6 +289,7 @@ export default function InfoSignsClient() {
             />
           </Field>
 
+          {size !== "square" && (
           <Field label="Picture">
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -317,6 +323,7 @@ export default function InfoSignsClient() {
               </label>
             </div>
           </Field>
+          )}
 
           {showPhoto && (
             <Field label="Picture style">
@@ -339,6 +346,7 @@ export default function InfoSignsClient() {
             </Field>
           )}
 
+          {size !== "square" && (
           <Field label="Colour">
             <div className="flex flex-wrap gap-2">
               {PALETTE.map((c) => (
@@ -355,6 +363,7 @@ export default function InfoSignsClient() {
               ))}
             </div>
           </Field>
+          )}
 
           <Field label="Format">
             <div className="flex flex-wrap gap-2">
@@ -384,8 +393,9 @@ export default function InfoSignsClient() {
                 className="w-full rounded-lg border border-cream/20 bg-ink px-3 py-2.5 text-base text-cream focus:border-teal focus:outline-none"
               />
               <p className="mt-1.5 text-xs text-cream/50">
-                The square sign shows a big scannable QR to this address, with
-                the title above and the text below. Picture is ignored.
+                Black-and-white square label for a sticker / label printer: the
+                No Dice logo, your title, the text, then a big scannable QR to
+                this address. Colour and picture aren&apos;t used.
               </p>
             </Field>
           )}

@@ -1,44 +1,29 @@
-// Square "scan here" QR sign (founder, 14 Dec 2026).
+// Square black-and-white "scan here" QR sign (founder, 14 Dec 2026).
 //
-// A standalone square sign where the QR code is the hero: a title across the
-// top, a big scannable QR on a white card in the middle, and a caption line
-// under it. Built for the board-games sign ("NO DICE BOARD GAMES" → scan for
-// the full list + the Online Rules Helper) and reusable for any scan-here sign.
+// Built for a Brother label maker: everything BLACK ON WHITE, square, in the
+// brand font. Stacked top-to-bottom: the No Dice logo, an optional title, the
+// "scan here" line, then a big scannable QR. For the board-games box stickers
+// and any other scan-here label.
 //
-// Separate from lib/poster/engine.ts so it can't affect the live posters; it
+// Standalone (not lib/poster/engine.ts) so it can't affect the live posters; it
 // only borrows the engine's loaded brand font and the shared QR matrix.
 
 import { ensureFont } from "./engine";
 import { qrMatrix } from "./qr";
 
 const FONT = "AmsiProCondUltra";
-const INK = "#141414";
-const CREAM = "#F2EBD9";
+const BLACK = "#000000";
 
 export type QrSignInput = {
-  title: string;
-  caption: string;
+  title: string; // optional line under the logo (e.g. "BOARD GAMES")
+  caption: string; // the "scan here…" line
   footer?: string;
-  colour: string; // hex background
-  qrUrl: string; // what the QR points at
+  qrUrl: string;
+  logo?: HTMLImageElement | null; // the No Dice wordmark (drawn solid black)
 };
 
-const S = 2000; // square, crisp for screen + print
+const S = 2000; // square, crisp for screen + a label printer
 const M = 150;
-
-function hexRGB(h: string): [number, number, number] {
-  const s = (h || "#224378").replace("#", "");
-  return [
-    parseInt(s.slice(0, 2), 16),
-    parseInt(s.slice(2, 4), 16),
-    parseInt(s.slice(4, 6), 16),
-  ];
-}
-
-function luminance(hex: string): number {
-  const [r, g, b] = hexRGB(hex);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
 
 function wrapLines(
   ctx: CanvasRenderingContext2D,
@@ -75,14 +60,16 @@ function fitText(
   start: number,
   min: number,
   lineRatio: number,
-): { size: number; lines: string[] } {
+): { size: number; lines: string[]; height: number } {
   for (let size = start; size >= min; size -= 6) {
     ctx.font = `${size}px "${FONT}"`;
     const lines = wrapLines(ctx, text, maxW);
-    if (lines.length * size * lineRatio <= maxH) return { size, lines };
+    const h = lines.length * size * lineRatio;
+    if (h <= maxH) return { size, lines, height: h };
   }
   ctx.font = `${min}px "${FONT}"`;
-  return { size: min, lines: wrapLines(ctx, text, maxW) };
+  const lines = wrapLines(ctx, text, maxW);
+  return { size: min, lines, height: lines.length * min * lineRatio };
 }
 
 function drawCentred(
@@ -100,12 +87,36 @@ function drawCentred(
   return y;
 }
 
+// Draw the logo as a SOLID BLACK silhouette (its own colour ignored), so it
+// prints clean on a black-and-white label whatever the source art is.
+function drawBlackLogo(
+  ctx: CanvasRenderingContext2D,
+  logo: HTMLImageElement,
+  cx: number,
+  top: number,
+  maxW: number,
+): number {
+  const aspect = logo.width / logo.height;
+  const w = Math.min(maxW, S * 0.6);
+  const h = w / aspect;
+  const off = document.createElement("canvas");
+  off.width = Math.round(w);
+  off.height = Math.round(h);
+  const octx = off.getContext("2d")!;
+  octx.drawImage(logo, 0, 0, off.width, off.height);
+  octx.globalCompositeOperation = "source-in";
+  octx.fillStyle = BLACK;
+  octx.fillRect(0, 0, off.width, off.height);
+  ctx.drawImage(off, cx - w / 2, top, w, h);
+  return h;
+}
+
 export async function renderQrSign({
   title,
   caption,
   footer,
-  colour,
   qrUrl,
+  logo,
 }: QrSignInput): Promise<HTMLCanvasElement> {
   await ensureFont();
 
@@ -114,105 +125,74 @@ export async function renderQrSign({
   cv.height = S;
   const ctx = cv.getContext("2d")!;
 
-  // Background
-  ctx.fillStyle = colour;
+  // White background
+  ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, S, S);
 
-  const ink = luminance(colour) > 150 ? INK : CREAM;
+  ctx.fillStyle = BLACK;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
 
-  // --- QR card (white, so it scans on any colour) ---
-  const cardSide = 1040;
-  const cardX = (S - cardSide) / 2;
-  const cardY = 540;
-  ctx.save();
-  roundRectPath(ctx, cardX, cardY, cardSide, cardSide, 48);
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-  // QR modules with a 4-module quiet zone inside the card
-  const mods = qrMatrix(qrUrl || "https://nodice.bar/boardgames");
-  const QUIET = 4;
-  const units = mods.length + QUIET * 2;
-  const area = cardSide * 0.86;
-  const mpx = Math.floor(area / units);
-  const drawn = mpx * mods.length;
-  const q = mpx * QUIET;
-  const ox = cardX + (cardSide - (drawn + 2 * q)) / 2 + q;
-  const oy = cardY + (cardSide - (drawn + 2 * q)) / 2 + q;
-  ctx.fillStyle = INK;
-  for (let r = 0; r < mods.length; r++) {
-    for (let c = 0; c < mods[r].length; c++) {
-      if (mods[r][c]) ctx.fillRect(ox + c * mpx, oy + r * mpx, mpx, mpx);
-    }
+  let y = M;
+
+  // 1) No Dice logo (or a text fallback)
+  if (logo) {
+    const h = drawBlackLogo(ctx, logo, S / 2, y, S - 2 * M);
+    y += h + 70;
+  } else {
+    const lf = fitText(ctx, "NO DICE", S - 2 * M, 320, 300, 140, 0.92);
+    ctx.font = `${lf.size}px "${FONT}"`;
+    drawCentred(ctx, lf.lines, lf.size, 0.92, y);
+    y += lf.height + 50;
   }
-  ctx.restore();
 
-  // --- Title (top) ---
-  ctx.fillStyle = ink;
-  const titleFit = fitText(
-    ctx,
-    (title || "").toUpperCase() || "NO DICE",
-    S - 2 * M,
-    cardY - M - 30,
-    260,
-    90,
-    0.92,
-  );
-  ctx.font = `${titleFit.size}px "${FONT}"`;
-  // bottom-align the title block just above the QR card
-  const titleBlockH = titleFit.lines.length * titleFit.size * 0.92;
-  drawCentred(
-    ctx,
-    titleFit.lines,
-    titleFit.size,
-    0.92,
-    Math.max(M, cardY - 40 - titleBlockH),
-  );
+  // 2) Optional title line
+  if ((title || "").trim()) {
+    const tf = fitText(ctx, title.toUpperCase(), S - 2 * M, 300, 220, 90, 0.92);
+    ctx.fillStyle = BLACK;
+    ctx.font = `${tf.size}px "${FONT}"`;
+    drawCentred(ctx, tf.lines, tf.size, 0.92, y);
+    y += tf.height + 46;
+  }
 
-  // --- Caption (under the QR) ---
+  // 3) Scan-here caption
+  if ((caption || "").trim()) {
+    const cf = fitText(ctx, caption.toUpperCase(), S - 2 * M, 320, 110, 52, 1.1);
+    ctx.fillStyle = BLACK;
+    ctx.font = `${cf.size}px "${FONT}"`;
+    drawCentred(ctx, cf.lines, cf.size, 1.1, y);
+    y += cf.height + 60;
+  }
+
+  // 4) QR — fills the space that's left, centred
   const footerText = (footer || "").trim().toUpperCase();
   const footerSize = footerText ? 70 : 0;
-  const capTop = cardY + cardSide + 50;
-  const capBottom = S - M - footerSize - (footerText ? 30 : 0);
-  if ((caption || "").trim()) {
-    const capFit = fitText(
-      ctx,
-      caption.toUpperCase(),
-      S - 2 * M,
-      capBottom - capTop,
-      120,
-      56,
-      1.1,
-    );
-    ctx.fillStyle = ink;
-    ctx.font = `${capFit.size}px "${FONT}"`;
-    drawCentred(ctx, capFit.lines, capFit.size, 1.1, capTop);
+  const qrTop = y;
+  const qrBottom = S - M - footerSize - (footerText ? 30 : 0);
+  const qrMax = Math.min(S - 2 * M, qrBottom - qrTop);
+  if (qrMax > 200) {
+    const mods = qrMatrix(qrUrl || "https://nodice.bar/boardgames");
+    const QUIET = 4;
+    const units = mods.length + QUIET * 2;
+    const mpx = Math.floor(qrMax / units);
+    const total = mpx * units;
+    const xq = (S - total) / 2;
+    const yq = qrTop + (qrBottom - qrTop - total) / 2;
+    const q = mpx * QUIET;
+    ctx.fillStyle = BLACK;
+    for (let r = 0; r < mods.length; r++) {
+      for (let c = 0; c < mods[r].length; c++) {
+        if (mods[r][c]) ctx.fillRect(xq + q + c * mpx, yq + q + r * mpx, mpx, mpx);
+      }
+    }
   }
 
-  // --- Footer ---
+  // 5) Footer
   if (footerText) {
-    ctx.fillStyle = ink;
+    ctx.fillStyle = BLACK;
     ctx.font = `${footerSize}px "${FONT}"`;
     ctx.fillText(footerText, S / 2, S - M - footerSize);
   }
 
   return cv;
-}
-
-function roundRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
 }
