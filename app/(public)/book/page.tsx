@@ -52,7 +52,10 @@ const FALLBACK_CARDS = [
     tagline: "Fundraisers · Comps · One-offs",
     blurb:
       "Charity fundraisers, one-off competitions and limited nights, grab a ticket before they sell out.",
-    image: "",
+    // The two rasterised disco dice from the Casino NYE poster (founder, 14
+    // Dec 2026). Local asset — the card can still be overridden per-event via
+    // admin → book.special.image.
+    image: "/nye-disco-dice.png",
     // Leads to the current special-events page (the Macmillan 12-hour pool
     // marathon). Repoint via /admin/content/info/book → book.special.href when
     // the next special takes over.
