@@ -36,7 +36,7 @@ const FEATURES = [
     image: "",
     title: "Pool",
     body: "American 7ft pool tables. £5 for 30 minutes. Over-16s only.",
-    href: "",
+    href: "/pool",
   },
   {
     image: "",
@@ -50,7 +50,7 @@ const FEATURES = [
     image: "",
     title: "Arcade",
     body: "Pinball machines, retro multi-game cabinets, shoot-'em-ups, foosball and skee-ball. Buy tokens at the bar.",
-    href: "",
+    href: "/arcades",
   },
   {
     // Crazy Golf card restored to the row (founder, 14 Dec 2026). Uses the
