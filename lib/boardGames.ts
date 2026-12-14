@@ -269,9 +269,9 @@ export const BOARD_GAMES: BoardGame[] = [
   // ---------- Hard & strategy ----------
   g("chess", "Chess", "hard", "abstract", "2", "30–90 min", "The classic battle of two kingdoms.",
     ["1 chessboard", "32 pieces (16 per player)"]),
-  g("draughts", "Draughts", "hard", "abstract", "2", "20–40 min", "Jump, capture and crown your pieces king.",
+  g("draughts", "Draughts", "easy", "abstract", "2", "20–40 min", "Jump, capture and crown your pieces king.",
     ["1 board", "24 draughts (12 per player)"]),
-  g("backgammon", "Backgammon", "hard", "abstract", "2", "20–40 min", "Race your checkers home on the roll of the dice.",
+  g("backgammon", "Backgammon", "easy", "abstract", "2", "20–40 min", "Race your checkers home on the roll of the dice.",
     ["1 backgammon board", "30 checkers (15 per player)", "4 dice", "1 doubling cube", "2 dice cups"]),
   g("pandemic", "Pandemic", "hard", "coop", "2–4", "45 min", "Co-operate to cure four diseases before they spread.",
     ["1 board map", "7 role cards + pawns", "96 disease cubes", "6 research stations", "Player & infection card decks", "Infection rate & outbreak markers", "4 cure markers", "Rules"]),
