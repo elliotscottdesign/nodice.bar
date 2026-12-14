@@ -1,9 +1,9 @@
-// Square black-and-white "scan here" QR sign (founder, 14 Dec 2026).
+// Narrow black-and-white "scan here" QR label (founder, 14 Dec 2026).
 //
-// Built for a Brother label maker: everything BLACK ON WHITE, square, in the
-// brand font. Stacked top-to-bottom: the No Dice logo, an optional title, the
-// "scan here" line, then a big scannable QR. For the board-games box stickers
-// and any other scan-here label.
+// Built for a Brother label maker: everything BLACK ON WHITE, in the brand
+// font, and no wider than the QR code — a narrow label. Stacked top-to-bottom:
+// an optional title, the caption (your "scan here" copy), then a big scannable
+// QR. No logo. For the board-games box stickers and any other scan-here label.
 //
 // Standalone (not lib/poster/engine.ts) so it can't affect the live posters; it
 // only borrows the engine's loaded brand font and the shared QR matrix.
@@ -13,63 +13,42 @@ import { qrMatrix } from "./qr";
 
 const FONT = "AmsiProCondUltra";
 const BLACK = "#000000";
+const MARGIN = 56;
 
 export type QrSignInput = {
-  title: string; // optional line under the logo (e.g. "BOARD GAMES")
-  caption: string; // the "scan here…" line
+  title?: string; // optional heading above the caption
+  caption: string; // the "scan here…" copy (use \n to force a line break)
   footer?: string;
   qrUrl: string;
-  logo?: HTMLImageElement | null; // the No Dice wordmark (drawn solid black)
 };
 
-const S = 2000; // square, crisp for screen + a label printer
-const M = 70; // tight margin — fill the label, little empty space
+const LINE = 1.08;
 
-function wrapLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxW: number,
-): string[] {
-  const out: string[] = [];
-  for (const para of text.split(/\r?\n/)) {
-    const words = para.split(/\s+/).filter(Boolean);
-    if (words.length === 0) {
-      out.push("");
-      continue;
-    }
-    let line = words[0];
-    for (let i = 1; i < words.length; i++) {
-      const test = `${line} ${words[i]}`;
-      if (ctx.measureText(test).width > maxW && line) {
-        out.push(line);
-        line = words[i];
-      } else {
-        line = test;
-      }
-    }
-    out.push(line);
-  }
-  return out;
+// The caller controls the line breaks (Enter in the text box = a new line); we
+// never re-wrap. Split on newlines only, and drop empty lines.
+function splitLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 }
 
-function fitText(
+// Largest font (≤ start) at which every given line fits within maxW. No
+// re-wrapping — the lines are exactly as the caller wrote them.
+function fitExact(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  lines: string[],
   maxW: number,
-  maxH: number,
   start: number,
   min: number,
-  lineRatio: number,
 ): { size: number; lines: string[]; height: number } {
-  for (let size = start; size >= min; size -= 6) {
+  for (let size = start; size >= min; size -= 3) {
     ctx.font = `${size}px "${FONT}"`;
-    const lines = wrapLines(ctx, text, maxW);
-    const h = lines.length * size * lineRatio;
-    if (h <= maxH) return { size, lines, height: h };
+    if (lines.every((l) => ctx.measureText(l).width <= maxW)) {
+      return { size, lines, height: lines.length * size * LINE };
+    }
   }
-  ctx.font = `${min}px "${FONT}"`;
-  const lines = wrapLines(ctx, text, maxW);
-  return { size: min, lines, height: lines.length * min * lineRatio };
+  return { size: min, lines, height: lines.length * min * LINE };
 }
 
 function drawCentred(
@@ -78,37 +57,13 @@ function drawCentred(
   size: number,
   lineRatio: number,
   top: number,
-): number {
+  cx: number,
+): void {
   let y = top;
   for (const line of lines) {
-    ctx.fillText(line, S / 2, y);
+    ctx.fillText(line, cx, y);
     y += size * lineRatio;
   }
-  return y;
-}
-
-// Draw the logo as a SOLID BLACK silhouette (its own colour ignored), so it
-// prints clean on a black-and-white label whatever the source art is.
-function drawBlackLogo(
-  ctx: CanvasRenderingContext2D,
-  logo: HTMLImageElement,
-  cx: number,
-  top: number,
-  maxW: number,
-): number {
-  const aspect = logo.width / logo.height;
-  const w = Math.min(maxW, S * 0.5);
-  const h = w / aspect;
-  const off = document.createElement("canvas");
-  off.width = Math.round(w);
-  off.height = Math.round(h);
-  const octx = off.getContext("2d")!;
-  octx.drawImage(logo, 0, 0, off.width, off.height);
-  octx.globalCompositeOperation = "source-in";
-  octx.fillStyle = BLACK;
-  octx.fillRect(0, 0, off.width, off.height);
-  ctx.drawImage(off, cx - w / 2, top, w, h);
-  return h;
 }
 
 export async function renderQrSign({
@@ -116,82 +71,95 @@ export async function renderQrSign({
   caption,
   footer,
   qrUrl,
-  logo,
 }: QrSignInput): Promise<HTMLCanvasElement> {
   await ensureFont();
 
+  // ── QR geometry drives the whole width (nothing is wider than the code) ──
+  const mods = qrMatrix(qrUrl || "https://nodice.bar/boardgames");
+  const QUIET = 4;
+  const units = mods.length + QUIET * 2;
+  const MODULE = Math.max(10, Math.round(980 / units));
+  const qrSize = units * MODULE;
+  const W = qrSize + MARGIN * 2;
+  const contentW = qrSize; // text never wider than the QR
+
+  // Measure the text blocks first so the canvas is exactly as tall as needed.
+  const meas = document.createElement("canvas").getContext("2d")!;
+  const titleLines = splitLines((title || "").toUpperCase());
+  const titleFit =
+    titleLines.length > 0
+      ? fitExact(meas, titleLines, contentW, Math.round(qrSize * 0.16), 50)
+      : null;
+  const capLines = splitLines((caption || "").toUpperCase());
+  const capFit = fitExact(
+    meas,
+    capLines.length ? capLines : [" "],
+    contentW,
+    Math.round(qrSize * 0.14),
+    36,
+  );
+  const footerText = (footer || "").trim().toUpperCase();
+  const footerSize = footerText ? Math.round(qrSize * 0.07) : 0;
+
+  const gapTitle = titleFit ? Math.round(MARGIN * 0.45) : 0;
+  const gapCap = Math.round(MARGIN * 0.9);
+  const gapFooter = footerText ? Math.round(MARGIN * 0.75) : 0;
+
+  const H =
+    MARGIN +
+    (titleFit ? titleFit.height + gapTitle : 0) +
+    capFit.height +
+    gapCap +
+    qrSize +
+    gapFooter +
+    footerSize +
+    MARGIN;
+
   const cv = document.createElement("canvas");
-  cv.width = S;
-  cv.height = S;
+  cv.width = W;
+  cv.height = Math.round(H);
   const ctx = cv.getContext("2d")!;
 
   // White background
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, S, S);
+  ctx.fillRect(0, 0, cv.width, cv.height);
 
   ctx.fillStyle = BLACK;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
+  const cx = W / 2;
 
-  let y = M;
+  let y = MARGIN;
 
-  // 1) No Dice logo (or a text fallback)
-  if (logo) {
-    const h = drawBlackLogo(ctx, logo, S / 2, y, S - 2 * M);
-    y += h + 24;
-  } else {
-    const lf = fitText(ctx, "NO DICE", S - 2 * M, 320, 300, 140, 0.92);
-    ctx.font = `${lf.size}px "${FONT}"`;
-    drawCentred(ctx, lf.lines, lf.size, 0.92, y);
-    y += lf.height + 24;
+  // Title (optional)
+  if (titleFit) {
+    ctx.font = `${titleFit.size}px "${FONT}"`;
+    drawCentred(ctx, titleFit.lines, titleFit.size, LINE, y, cx);
+    y += titleFit.height + gapTitle;
   }
 
-  // 2) Optional title line
-  if ((title || "").trim()) {
-    const tf = fitText(ctx, title.toUpperCase(), S - 2 * M, 170, 180, 90, 0.92);
-    ctx.fillStyle = BLACK;
-    ctx.font = `${tf.size}px "${FONT}"`;
-    drawCentred(ctx, tf.lines, tf.size, 0.92, y);
-    y += tf.height + 14;
-  }
+  // Caption
+  ctx.font = `${capFit.size}px "${FONT}"`;
+  drawCentred(ctx, capFit.lines, capFit.size, LINE, y, cx);
+  y += capFit.height + gapCap;
 
-  // 3) Scan-here caption
-  if ((caption || "").trim()) {
-    const cf = fitText(ctx, caption.toUpperCase(), S - 2 * M, 170, 92, 50, 1.05);
-    ctx.fillStyle = BLACK;
-    ctx.font = `${cf.size}px "${FONT}"`;
-    drawCentred(ctx, cf.lines, cf.size, 1.05, y);
-    y += cf.height + 22;
-  }
-
-  // 4) QR — fills the space that's left, centred, as wide as it can go
-  const footerText = (footer || "").trim().toUpperCase();
-  const footerSize = footerText ? 64 : 0;
-  const qrTop = y;
-  const qrBottom = S - M - footerSize - (footerText ? 24 : 0);
-  const qrMax = Math.min(S - 2 * M, qrBottom - qrTop);
-  if (qrMax > 200) {
-    const mods = qrMatrix(qrUrl || "https://nodice.bar/boardgames");
-    const QUIET = 4;
-    const units = mods.length + QUIET * 2;
-    const mpx = Math.floor(qrMax / units);
-    const total = mpx * units;
-    const xq = (S - total) / 2;
-    const yq = qrTop + (qrBottom - qrTop - total) / 2;
-    const q = mpx * QUIET;
-    ctx.fillStyle = BLACK;
-    for (let r = 0; r < mods.length; r++) {
-      for (let c = 0; c < mods[r].length; c++) {
-        if (mods[r][c]) ctx.fillRect(xq + q + c * mpx, yq + q + r * mpx, mpx, mpx);
+  // QR — full content width, centred
+  const qrX = MARGIN + QUIET * MODULE;
+  const qrY = y + QUIET * MODULE;
+  ctx.fillStyle = BLACK;
+  for (let r = 0; r < mods.length; r++) {
+    for (let c = 0; c < mods[r].length; c++) {
+      if (mods[r][c]) {
+        ctx.fillRect(qrX + c * MODULE, qrY + r * MODULE, MODULE, MODULE);
       }
     }
   }
+  y += qrSize + gapFooter;
 
-  // 5) Footer
+  // Footer (optional)
   if (footerText) {
-    ctx.fillStyle = BLACK;
     ctx.font = `${footerSize}px "${FONT}"`;
-    ctx.fillText(footerText, S / 2, S - M - footerSize);
+    ctx.fillText(footerText, cx, y);
   }
 
   return cv;

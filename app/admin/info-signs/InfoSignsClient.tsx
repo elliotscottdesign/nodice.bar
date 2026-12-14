@@ -48,7 +48,7 @@ const FORMATS: { key: SignFormat; label: string }[] = [
   { key: "story", label: SIZE_LABEL.story },
   { key: "a3", label: SIZE_LABEL.a3 },
   { key: "landscape", label: "Landscape · A4 (text left, art right)" },
-  { key: "square", label: "Square QR sign · 1:1 (scan here)" },
+  { key: "square", label: "QR label · narrow (scan here)" },
 ];
 const TREATMENTS: { key: PosterTreatment; label: string }[] = [
   { key: "scatter", label: "Halftone" },
@@ -64,7 +64,6 @@ export default function InfoSignsClient() {
   const [colour, setColour] = useState(DEAL_PALETTE[0].hex);
   const [size, setSize] = useState<SignFormat>("ig");
   const [qrUrl, setQrUrl] = useState("https://nodice.bar/boardgames");
-  const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
   const [treatment, setTreatment] = useState<PosterTreatment>("scatter");
   const [textOnly, setTextOnly] = useState(false);
   const [pic, setPic] = useState<Pic | null>(null);
@@ -77,10 +76,6 @@ export default function InfoSignsClient() {
 
   useEffect(() => {
     ensureFont();
-    // The No Dice wordmark for the square QR sign (drawn solid black).
-    loadImage("/nodice-wordmark.png")
-      .then(setLogoImg)
-      .catch(() => setLogoImg(null));
   }, []);
 
   // Load the picked image once.
@@ -112,7 +107,6 @@ export default function InfoSignsClient() {
           caption: body,
           footer,
           qrUrl,
-          logo: logoImg,
         });
       }
       if (fmt === "landscape") {
@@ -152,7 +146,7 @@ export default function InfoSignsClient() {
           : null,
       });
     },
-    [title, body, footer, colour, treatment, showPhoto, pic, qrUrl, logoImg],
+    [title, body, footer, colour, treatment, showPhoto, pic, qrUrl],
   );
 
   // Live preview — full-res into the canvas, CSS scales it down so it stays sharp.
@@ -246,10 +240,8 @@ export default function InfoSignsClient() {
             <button
               type="button"
               onClick={() => {
-                setTitle("Board games");
-                setBody(
-                  "Scan here for a full list of games and our Online Rules Helper",
-                );
+                setTitle("");
+                setBody("Scan for full list of\ngames & rules helper");
                 setFooter("");
                 setQrUrl("https://nodice.bar/boardgames");
                 setSize("square");
@@ -393,9 +385,10 @@ export default function InfoSignsClient() {
                 className="w-full rounded-lg border border-cream/20 bg-ink px-3 py-2.5 text-base text-cream focus:border-teal focus:outline-none"
               />
               <p className="mt-1.5 text-xs text-cream/50">
-                Black-and-white square label for a sticker / label printer: the
-                No Dice logo, your title, the text, then a big scannable QR to
-                this address. Colour and picture aren&apos;t used.
+                Narrow black-and-white label for a sticker / label printer: your
+                text (break lines with Enter), then a big scannable QR to this
+                address — nothing wider than the code. Colour and picture
+                aren&apos;t used.
               </p>
             </Field>
           )}
