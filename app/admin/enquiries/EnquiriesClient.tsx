@@ -476,6 +476,11 @@ export default function EnquiriesClient() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [bucket, setBucket] = useState<LeadBucket>("venue");
   const [typeFilter, setTypeFilter] = useState<EnquiryType | "all">("all");
+  // Genre filter — the board shows only real customer "enquiries" by default;
+  // operations / partnerships / advertising / spam are kept but filtered out.
+  // null genre (legacy rows, not yet classified) counts as "enquiries" so
+  // nothing a human hasn't seen ever disappears.
+  const [genreFilter, setGenreFilter] = useState<string>("enquiries");
   // Name / email search box (the only board that lacked one). Client-side,
   // case-insensitive substring — matches the golf/table/pool pages.
   const [search, setSearch] = useState("");
@@ -579,6 +584,8 @@ export default function EnquiriesClient() {
     const term = search.trim().toLowerCase();
     for (const e of enquiries) {
       if ((e.lead_bucket || "venue") !== bucket) continue;
+      if (genreFilter !== "all" && (e.genre || "enquiries") !== genreFilter)
+        continue;
       if (typeFilter !== "all" && (e.enquiry_type || "other") !== typeFilter)
         continue;
       if (onlyOwed && !flagsFor(e, activity[e.id], nowMs).owed) continue;
@@ -604,7 +611,7 @@ export default function EnquiriesClient() {
       }
     }
     return m;
-  }, [enquiries, bucket, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf, search]);
+  }, [enquiries, bucket, genreFilter, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf, search]);
 
   // How many open enquiries we owe a reply on, in this bucket (the badge count).
   const owedCount = useMemo(() => {
@@ -712,6 +719,17 @@ export default function EnquiriesClient() {
     for (const e of enquiries) {
       if ((e.lead_bucket || "venue") !== bucket) continue;
       const k = e.enquiry_type || "other";
+      c[k] = (c[k] || 0) + 1;
+    }
+    return c;
+  }, [enquiries, bucket]);
+
+  // Genre counts within the current bucket (null = enquiries), for the filter.
+  const genreCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const e of enquiries) {
+      if ((e.lead_bucket || "venue") !== bucket) continue;
+      const k = e.genre || "enquiries";
       c[k] = (c[k] || 0) + 1;
     }
     return c;
@@ -868,6 +886,34 @@ export default function EnquiriesClient() {
           placeholder="Search name or email…"
           className="min-w-[220px] flex-1 rounded-full border border-cream/15 bg-ink/40 px-4 py-1.5 text-xs text-cream placeholder:text-cream/40 focus:border-plonkPink focus:outline-none"
         />
+      </div>
+
+      {/* Genre filter — show only real enquiries by default; the rest
+          (operations / partnerships / advertising / spam) are kept but hidden. */}
+      <div className="flex items-center gap-2">
+        <label className="text-[10px] font-bold uppercase tracking-wider text-cream/50">
+          Show
+        </label>
+        <select
+          value={genreFilter}
+          onChange={(e) => setGenreFilter(e.target.value)}
+          className="rounded-full border border-cream/20 bg-ink px-3 py-1.5 text-xs font-semibold text-cream focus:border-plonkPink focus:outline-none"
+        >
+          {([
+            ["enquiries", "Enquiries"],
+            ["operations", "Operations"],
+            ["partnerships", "Partnerships"],
+            ["advertising", "Advertising"],
+            ["spam", "Spam"],
+          ] as [string, string][]).map(([g, label]) => (
+            <option key={g} value={g}>
+              {label} ({genreCounts[g] || 0})
+            </option>
+          ))}
+          <option value="all">
+            Everything ({Object.values(genreCounts).reduce((a, b) => a + b, 0)})
+          </option>
+        </select>
       </div>
 
       {/* Type filter — dropdown of the types present in this bucket */}

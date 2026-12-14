@@ -98,6 +98,18 @@ export type Enquiry = {
   // poster_recipe is how it was built, so reopening restores the exact poster.
   poster_url: string | null;
   poster_recipe: Record<string, unknown> | null;
+  // Inbox triage (set by the enquiry-autodraft brain). genre sorts every email
+  // into enquiries | operations | partnerships | advertising | spam; the CRM
+  // board shows only "enquiries" by default. null = treat as an enquiry.
+  genre: string | null;
+  genre_confidence: string | null;
+  // Auto-drafted ready-to-send reply (enquiries only, matched records only).
+  draft_subject: string | null;
+  draft_body: string | null;
+  draft_category: string | null;
+  draft_confidence: string | null;
+  draft_needs_review: boolean | null;
+  draft_generated_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -138,7 +150,7 @@ export type EnquiryMessage = {
 };
 
 const SELECT =
-  "id, source, status, contact_name, contact_email, contact_phone, event_type, party_size, requested_date, date_flex, budget, notes, assigned_to, linked_kind, linked_id, share_token, amount_pence, payment_url, paid_at, last_emailed_at, lead_bucket, enquiry_type, archived_at, saved_at, followup_at, poster_url, poster_recipe, created_at, updated_at";
+  "id, source, status, contact_name, contact_email, contact_phone, event_type, party_size, requested_date, date_flex, budget, notes, assigned_to, linked_kind, linked_id, share_token, amount_pence, payment_url, paid_at, last_emailed_at, lead_bucket, enquiry_type, archived_at, saved_at, followup_at, poster_url, poster_recipe, genre, genre_confidence, draft_subject, draft_body, draft_category, draft_confidence, draft_needs_review, draft_generated_at, created_at, updated_at";
 
 export const SOURCE_LABEL: Record<EnquirySource, string> = {
   party_form: "Party form",

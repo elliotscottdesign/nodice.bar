@@ -405,10 +405,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
                             borderLeftColor: DIFFICULTY_COLOR[d],
                           }}
                         >
-                          <div
-                            className="font-display text-base uppercase leading-tight tracking-tight"
-                            style={{ color: DIFFICULTY_COLOR[d] }}
-                          >
+                          <div className="font-display text-base uppercase leading-tight tracking-tight text-white">
                             {gm.name}
                           </div>
                           <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-cream/45">
