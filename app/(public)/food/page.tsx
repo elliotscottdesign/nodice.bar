@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import PageHero from "@/components/PageHero";
+import XmasMenuTab from "@/components/XmasMenuTab";
 import { useContent } from "@/lib/content";
 import { loadFoodMenu, type MenuSection } from "@/lib/db/barMenu";
 
@@ -26,6 +26,11 @@ export default function FoodPage() {
 
   const [food, setFood] = useState<MenuSection[] | null>(null);
   const [loading, setLoading] = useState(true);
+  // The festive menu sits below the core menu and draws down on click. Its
+  // content comes from the same Christmas-menu source as /parties (the shared
+  // XmasMenuTab), so there's never a second place to update it. Mounted only
+  // once opened, so the food page stays light when nobody expands it.
+  const [xmasOpen, setXmasOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -56,19 +61,8 @@ export default function FoodPage() {
         sliderKey="hero.food"
       />
 
-      <section className="px-6 pb-20 pt-14">
+      <section className="px-6 pb-10 pt-14">
         <div className="mx-auto max-w-5xl">
-          {/* Cross-link to the festive menu */}
-          <div className="mb-10 flex justify-center">
-            <Link
-              href="/xmas"
-              className="inline-flex items-center gap-2 rounded-full border-2 px-6 py-3 font-display text-lg uppercase tracking-wide transition hover:bg-plonkYellow hover:text-forest"
-              style={{ color: MENU_YELLOW, borderColor: MENU_YELLOW }}
-            >
-              🎄 See our Christmas menu
-            </Link>
-          </div>
-
           {loading ? (
             <p className="py-16 text-center text-sm text-cream/55">
               Loading the menu…
@@ -84,6 +78,43 @@ export default function FoodPage() {
               ))}
             </div>
           )}
+        </div>
+      </section>
+
+      {/* Christmas menu — draws down below the core menu, same source as the
+          /parties festive menu (shared XmasMenuTab), mounted only on open. */}
+      <section className="px-6 pb-20">
+        <div className="mx-auto max-w-5xl">
+          <details
+            open={xmasOpen}
+            onToggle={(e) => setXmasOpen((e.currentTarget as HTMLDetailsElement).open)}
+            className="group overflow-hidden rounded-xl border border-cream/15 bg-white/5"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-3">
+                <span
+                  className="font-display text-2xl uppercase tracking-wider sm:text-3xl"
+                  style={{ color: MENU_YELLOW }}
+                >
+                  🎄 Christmas menu
+                </span>
+                <span className="hidden text-sm text-cream/55 sm:inline">
+                  Our festive spread — packages &amp; à la carte
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-cream/45">
+                  {xmasOpen ? "Hide" : "View"}
+                </span>
+                <span className="text-lg text-cream/50 transition-transform group-open:rotate-90">
+                  ▸
+                </span>
+              </span>
+            </summary>
+            <div className="border-t border-cream/10">
+              {xmasOpen && <XmasMenuTab />}
+            </div>
+          </details>
         </div>
       </section>
     </main>
