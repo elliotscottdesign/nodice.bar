@@ -108,7 +108,35 @@ function GameCard({ game, onAsk }: { game: BoardGame; onAsk: () => void }) {
       <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-cream/45">
         {game.players} players · {game.time}
       </p>
-      <p className="mt-2 flex-1 text-sm leading-snug text-cream/70">{game.blurb}</p>
+      <p className="mt-2 text-sm leading-snug text-cream/70">{game.blurb}</p>
+
+      {/* What's in the box — click to open the checklist, so a customer can
+          check nothing's missing and staff can check a returned box. */}
+      {game.components.length > 0 && (
+        <details className="group mt-3 border-t border-cream/10 pt-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-cream/70 hover:text-cream [&::-webkit-details-marker]:hidden">
+            <span>📦 What's in the box</span>
+            <span className="text-xs text-cream/45 transition-transform group-open:rotate-90">
+              ▸
+            </span>
+          </summary>
+          <ul className="mt-2 space-y-1.5">
+            {game.components.map((c, i) => (
+              <li key={i} className="flex gap-2 text-sm leading-snug text-cream/75">
+                <span className="mt-[2px] shrink-0" style={{ color: YELLOW }}>
+                  ✓
+                </span>
+                <span>{c}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] text-cream/40">
+            Counts can vary by edition — give us a shout at the bar if something's
+            missing.
+          </p>
+        </details>
+      )}
+
       <div className="mt-3 flex items-center gap-4 text-sm">
         <a
           href={game.rulesUrl}

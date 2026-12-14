@@ -7,8 +7,12 @@
 // result is usually the publisher's own rulebook). The on-page AI helper is the
 // richer path: it answers a specific rules/setup/scoring question directly.
 //
+// `components` is the box checklist — so a customer can check nothing's missing
+// before they start, and staff can check a returned box. Counts are for a
+// standard edition and can vary by version/printing; correct any here.
+//
 // Founder: correct any mis-reads (some boxes were dark in the photos) — just
-// tweak a name/difficulty/blurb here and it ships.
+// tweak a name/difficulty/blurb/components here and it ships.
 
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -21,6 +25,8 @@ export type BoardGame = {
   blurb: string;
   /** A link that reliably lands on the game's rules. */
   rulesUrl: string;
+  /** Box checklist — what should be in the box. */
+  components: string[];
 };
 
 // A rules link that always resolves — a web search scoped to the game's rules.
@@ -47,64 +53,113 @@ function g(
   players: string,
   time: string,
   blurb: string,
+  components: string[],
 ): BoardGame {
-  return { id, name, difficulty, players, time, blurb, rulesUrl: rulesSearchUrl(name) };
+  return { id, name, difficulty, players, time, blurb, components, rulesUrl: rulesSearchUrl(name) };
 }
 
 export const BOARD_GAMES: BoardGame[] = [
   // ---------- Easy to pick up ----------
-  g("uno", "UNO", "easy", "2–10", "10–30 min", "Match colour or number; first to empty their hand wins."),
-  g("dominoes", "Dominoes", "easy", "2–4", "15–30 min", "Match the tiles end to end."),
-  g("connect-4", "Connect 4", "easy", "2", "5–10 min", "Line up four of your discs in a row."),
-  g("jenga", "Jenga", "easy", "1–8", "10–20 min", "Pull a block, stack it on top, don't topple the tower."),
-  g("snakes-ladders", "Snakes & Ladders", "easy", "2–4", "15–30 min", "Climb the ladders, dodge the snakes, race to the top."),
-  g("herd-mentality", "Herd Mentality", "easy", "4–20", "20 min", "Think like the crowd — match the most popular answer."),
-  g("articulate", "Articulate!", "easy", "4–20", "30–45 min", "Describe as many words as you can against the clock."),
-  g("pictionary", "Pictionary", "easy", "3–16", "30–60 min", "Draw it so your team can guess it."),
-  g("cards-against-humanity", "Cards Against Humanity", "easy", "4–20", "30–90 min", "Fill the blank with the most outrageous card. (18+)"),
-  g("exploding-kittens", "Exploding Kittens", "easy", "2–5", "15 min", "Draw cards, dodge the kitten, don't blow up."),
-  g("trivial-pursuit", "Trivial Pursuit", "easy", "2–6", "30–90 min", "Answer across six categories to fill your wheel."),
-  g("qi", "QI: The Board Game", "easy", "2–6", "45 min", "Quirky trivia where the obvious answer is a trap."),
-  g("shut-the-box", "Shut the Box", "easy", "1–4", "5–15 min", "Roll the dice and flip down numbers to close the box."),
-  g("dixit", "Dixit", "easy", "3–6", "30 min", "Give a clue for your dreamlike picture — not too obvious."),
-  g("bad-medicine", "Bad Medicine", "easy", "3–7", "30 min", "Invent and pitch a ridiculous new wonder-drug."),
-  g("lego-minotaurus", "LEGO Minotaurus", "easy", "2–4", "20–30 min", "Race your heroes through a shifting LEGO maze."),
+  g("uno", "UNO", "easy", "2–10", "10–30 min", "Match colour or number; first to empty their hand wins.",
+    ["108 cards (number, Skip, Reverse, Draw Two, Wild, Wild Draw Four)", "Instructions"]),
+  g("dominoes", "Dominoes", "easy", "2–4", "15–30 min", "Match the tiles end to end.",
+    ["28 domino tiles (double-six set)", "Storage tin or box"]),
+  g("connect-4", "Connect 4", "easy", "2", "5–10 min", "Line up four of your discs in a row.",
+    ["1 blue grid stand", "2 legs / end gates", "21 red discs", "21 yellow discs"]),
+  g("jenga", "Jenga", "easy", "1–8", "10–20 min", "Pull a block, stack it on top, don't topple the tower.",
+    ["54 wooden blocks", "Stacking sleeve (loading tray)", "Instructions"]),
+  g("snakes-ladders", "Snakes & Ladders", "easy", "2–4", "15–30 min", "Climb the ladders, dodge the snakes, race to the top.",
+    ["1 game board", "4 counters / tokens", "1 die"]),
+  g("herd-mentality", "Herd Mentality", "easy", "4–20", "20 min", "Think like the crowd — match the most popular answer.",
+    ["Question cards", "8 answer boards", "8 dry-wipe pens", "1 Pink Cow token", "Scoring cows", "Rules"]),
+  g("articulate", "Articulate!", "easy", "4–20", "30–45 min", "Describe as many words as you can against the clock.",
+    ["1 game board", "Category / entry cards", "1 timer", "1 die", "Playing pieces", "Rules"]),
+  g("pictionary", "Pictionary", "easy", "3–16", "30–60 min", "Draw it so your team can guess it.",
+    ["1 game board", "Clue cards", "Notepads & pencils", "1 die", "Category markers", "1 sand timer", "Mover pieces", "Rules"]),
+  g("cards-against-humanity", "Cards Against Humanity", "easy", "4–20", "30–90 min", "Fill the blank with the most outrageous card. (18+)",
+    ["Black (question) cards", "White (answer) cards", "Instructions"]),
+  g("exploding-kittens", "Exploding Kittens", "easy", "2–5", "15 min", "Draw cards, dodge the kitten, don't blow up.",
+    ["56 cards", "Rules"]),
+  g("trivial-pursuit", "Trivial Pursuit", "easy", "2–6", "30–90 min", "Answer across six categories to fill your wheel.",
+    ["1 game board", "6 scoring wheels", "36 wedges", "Question card decks + holder", "1 die", "Rules"]),
+  g("qi", "QI: The Board Game", "easy", "2–6", "45 min", "Quirky trivia where the obvious answer is a trap.",
+    ["1 game board", "Question cards", "Playing pieces", "1 die", "Scoring tokens", "Rules"]),
+  g("shut-the-box", "Shut the Box", "easy", "1–4", "5–15 min", "Roll the dice and flip down numbers to close the box.",
+    ["1 wooden box with flip tiles (1–9 or 1–12)", "2 dice"]),
+  g("dixit", "Dixit", "easy", "3–6", "30 min", "Give a clue for your dreamlike picture — not too obvious.",
+    ["84 picture cards", "6 wooden rabbit scoring tokens", "36 voting tokens", "1 scoreboard", "Rules"]),
+  g("bad-medicine", "Bad Medicine", "easy", "3–7", "30 min", "Invent and pitch a ridiculous new wonder-drug.",
+    ["Symptom cards", "Ingredient cards", "Scoring tokens", "Rules"]),
+  g("lego-minotaurus", "LEGO Minotaurus", "easy", "2–4", "20–30 min", "Race your heroes through a shifting LEGO maze.",
+    ["LEGO bricks to build the board", "4 hero micro-figures", "1 LEGO dice", "Build & play instructions"]),
 
   // ---------- Medium ----------
-  g("catan", "Catan", "medium", "3–4", "60–90 min", "Trade, build and settle the island of Catan."),
-  g("ticket-to-ride", "Ticket to Ride", "medium", "2–5", "30–60 min", "Claim railway routes across the map."),
-  g("carcassonne", "Carcassonne", "medium", "2–5", "30–45 min", "Lay tiles and place meeples to build the landscape."),
-  g("azul", "Azul", "medium", "2–4", "30–45 min", "Draft tiles to lay the prettiest mosaic."),
-  g("jaipur", "Jaipur", "medium", "2", "30 min", "A two-player duel of trading goods and camels."),
-  g("splendor", "Splendor", "medium", "2–4", "30 min", "Collect gems and build a Renaissance trade empire."),
-  g("7-wonders-duel", "7 Wonders Duel", "medium", "2", "30 min", "Two-player race to build the greater civilisation."),
-  g("cluedo", "Cluedo", "medium", "2–6", "30–60 min", "Deduce who did it, with what, and where."),
-  g("monopoly", "Monopoly", "medium", "2–8", "60–180 min", "Buy, build and bankrupt your friends."),
-  g("labyrinth", "Labyrinth", "medium", "2–4", "20–30 min", "Shift the maze walls to reach your treasure."),
-  g("coup", "Coup", "medium", "2–6", "15 min", "Bluff, block and knock out your rivals' influence."),
-  g("avalon", "The Resistance: Avalon", "medium", "5–10", "30 min", "Hidden-role bluffing — loyal servants versus spies."),
-  g("munchkin", "Munchkin", "medium", "3–6", "60–120 min", "Kick down doors, grab loot, stab your mates."),
-  g("small-world", "Small World", "medium", "2–5", "40–80 min", "Send fantasy races to conquer a too-small land."),
-  g("quacks", "Quacks of Quedlinburg", "medium", "2–4", "45 min", "Push your luck brewing a bubbling potion."),
-  g("scrabble", "Scrabble", "medium", "2–4", "45–90 min", "Build words on the board for the highest score."),
-  g("men-at-work", "Men at Work", "medium", "2–5", "40 min", "Balance girders without toppling the building site."),
-  g("boss-monster", "Boss Monster", "medium", "2–4", "20–40 min", "Build a dungeon to lure and defeat the heroes."),
-  g("zombies", "Zombies!!!", "medium", "2–6", "60–90 min", "Fight through a zombie town to the helipad."),
-  g("pirates-cove", "Pirate's Cove", "medium", "3–5", "90 min", "Sail, battle and bury treasure as rival pirates."),
-  g("london", "The London Board Game", "medium", "2–4", "45–60 min", "Rebuild London borough by borough through the centuries."),
+  g("catan", "Catan", "medium", "3–4", "60–90 min", "Trade, build and settle the island of Catan.",
+    ["19 terrain hexes", "6 sea frame pieces", "18 number tokens", "95 resource cards", "25 development cards", "4 building-cost cards", "Settlements, cities & roads (wooden/plastic)", "1 robber", "2 dice", "Rules"]),
+  g("ticket-to-ride", "Ticket to Ride", "medium", "2–5", "30–60 min", "Claim railway routes across the map.",
+    ["1 board map", "240 coloured train cars", "144 train cards", "Destination ticket cards", "5 scoring markers", "Rules"]),
+  g("carcassonne", "Carcassonne", "medium", "2–5", "30–45 min", "Lay tiles and place meeples to build the landscape.",
+    ["72 land tiles", "1 start tile", "40 meeples (8 each in 5 colours)", "1 scoreboard", "Rules"]),
+  g("azul", "Azul", "medium", "2–4", "30–45 min", "Draft tiles to lay the prettiest mosaic.",
+    ["4 player boards", "100 tiles", "9 factory displays", "1 start-player marker", "1 cloth bag", "Score markers", "Rules"]),
+  g("jaipur", "Jaipur", "medium", "2", "30 min", "A two-player duel of trading goods and camels.",
+    ["55 goods cards", "Goods tokens", "Bonus tokens", "3 Seals of Excellence", "Rules"]),
+  g("splendor", "Splendor", "medium", "2–4", "30 min", "Collect gems and build a Renaissance trade empire.",
+    ["40 gem tokens", "90 development cards", "10 noble tiles", "Rules"]),
+  g("7-wonders-duel", "7 Wonders Duel", "medium", "2", "30 min", "Two-player race to build the greater civilisation.",
+    ["1 main board", "Age I/II/III card decks", "Wonder cards", "Progress tokens", "Coins", "1 military conflict pawn", "Military tokens", "Rules"]),
+  g("cluedo", "Cluedo", "medium", "2–6", "30–60 min", "Deduce who did it, with what, and where.",
+    ["1 game board", "6 character tokens", "6 weapon pieces", "21 cards", "1 case file envelope", "Detective notepad", "2 dice", "Rules"]),
+  g("monopoly", "Monopoly", "medium", "2–8", "60–180 min", "Buy, build and bankrupt your friends.",
+    ["1 game board", "8 tokens", "28 title deed cards", "16 Chance + 16 Community Chest cards", "32 houses", "12 hotels", "Money", "2 dice", "Rules"]),
+  g("labyrinth", "Labyrinth", "medium", "2–4", "20–30 min", "Shift the maze walls to reach your treasure.",
+    ["1 game board frame", "34 movable maze tiles", "24 treasure cards", "4 playing pieces", "Rules"]),
+  g("coup", "Coup", "medium", "2–6", "15 min", "Bluff, block and knock out your rivals' influence.",
+    ["15 character cards", "6 summary cards", "Coin tokens", "Rules"]),
+  g("avalon", "The Resistance: Avalon", "medium", "5–10", "30 min", "Hidden-role bluffing — loyal servants versus spies.",
+    ["Character / loyalty cards", "Team tokens", "Vote tokens (Approve/Reject)", "Quest cards (Success/Fail)", "Score & round markers", "Rules"]),
+  g("munchkin", "Munchkin", "medium", "3–6", "60–120 min", "Kick down doors, grab loot, stab your mates.",
+    ["Door cards", "Treasure cards", "Level counters / die", "Rules"]),
+  g("small-world", "Small World", "medium", "2–5", "40–80 min", "Send fantasy races to conquer a too-small land.",
+    ["Double-sided game boards (maps)", "Race banners + race tokens", "Special power badges", "Lost Tribe & other tokens", "Victory coins", "Turn summaries", "Rules"]),
+  g("quacks", "Quacks of Quedlinburg", "medium", "2–4", "45 min", "Push your luck brewing a bubbling potion.",
+    ["4 player boards", "Ingredient chips", "4 cloth bags", "1 scoring board", "Rubies", "Droplet & flask tokens", "Fortune-teller cards", "Rules"]),
+  g("scrabble", "Scrabble", "medium", "2–4", "45–90 min", "Build words on the board for the highest score.",
+    ["1 game board", "100 letter tiles", "4 tile racks", "1 tile bag", "Rules & score pad"]),
+  g("men-at-work", "Men at Work", "medium", "2–5", "40 min", "Balance girders without toppling the building site.",
+    ["Wooden girders & bricks", "Worker figures", "Support / foundation pieces", "Challenge cards", "Rules"]),
+  g("boss-monster", "Boss Monster", "medium", "2–4", "20–40 min", "Build a dungeon to lure and defeat the heroes.",
+    ["Room cards", "Boss cards", "Hero cards", "Spell cards", "Wound / health tokens", "Rules"]),
+  g("zombies", "Zombies!!!", "medium", "2–6", "60–90 min", "Fight through a zombie town to the helipad.",
+    ["Map tiles", "Zombie figures", "Player figures", "Bullet & life/heart tokens", "Event cards", "1 die", "Rules"]),
+  g("pirates-cove", "Pirate's Cove", "medium", "3–5", "90 min", "Sail, battle and bury treasure as rival pirates.",
+    ["1 game board", "Ship mats", "Pirate ship figures", "Gold doubloons", "Dice", "Cards & tokens", "Rules"]),
+  g("london", "The London Board Game", "medium", "2–4", "45–60 min", "Rebuild London borough by borough through the centuries.",
+    ["1 London map board", "Building cards", "Money", "Borough & poverty tokens", "Player markers", "Rules"]),
 
   // ---------- Hard & strategy ----------
-  g("chess", "Chess", "hard", "2", "30–90 min", "The classic battle of two kingdoms."),
-  g("draughts", "Draughts", "hard", "2", "20–40 min", "Jump, capture and crown your pieces king."),
-  g("backgammon", "Backgammon", "hard", "2", "20–40 min", "Race your checkers home on the roll of the dice."),
-  g("pandemic", "Pandemic", "hard", "2–4", "45 min", "Co-operate to cure four diseases before they spread."),
-  g("power-grid", "Power Grid", "hard", "2–6", "120 min", "Build networks and power the most cities."),
-  g("ludwig", "Castles of Mad King Ludwig", "hard", "1–4", "90 min", "Build an eccentric castle, room by strange room."),
-  g("lotr", "Lord of the Rings", "hard", "2–5", "60–120 min", "A co-operative trek to destroy the One Ring."),
-  g("merchants-marauders", "Merchants & Marauders", "hard", "2–4", "150–180 min", "Trade or plunder your way across the Caribbean."),
-  g("sapiens", "Sapiens", "hard", "2–4", "60 min", "Lead your tribe to thrive through prehistory."),
-  g("rallyman-gt", "Rallyman GT", "hard", "1–6", "45–60 min", "Push your dice luck racing round the circuit."),
-  g("junta", "Junta: Viva el Presidente!", "hard", "3–6", "60 min", "Rule a banana republic and grab the budget."),
+  g("chess", "Chess", "hard", "2", "30–90 min", "The classic battle of two kingdoms.",
+    ["1 chessboard", "32 pieces (16 per player)"]),
+  g("draughts", "Draughts", "hard", "2", "20–40 min", "Jump, capture and crown your pieces king.",
+    ["1 board", "24 draughts (12 per player)"]),
+  g("backgammon", "Backgammon", "hard", "2", "20–40 min", "Race your checkers home on the roll of the dice.",
+    ["1 backgammon board", "30 checkers (15 per player)", "4 dice", "1 doubling cube", "2 dice cups"]),
+  g("pandemic", "Pandemic", "hard", "2–4", "45 min", "Co-operate to cure four diseases before they spread.",
+    ["1 board map", "7 role cards + pawns", "96 disease cubes", "6 research stations", "Player & infection card decks", "Infection rate & outbreak markers", "4 cure markers", "Rules"]),
+  g("power-grid", "Power Grid", "hard", "2–6", "120 min", "Build networks and power the most cities.",
+    ["1 double-sided board", "Power plant cards", "Resource tokens (coal, oil, garbage, uranium)", "Houses in player colours", "Money (Elektro)", "Summary cards", "Rules"]),
+  g("ludwig", "Castles of Mad King Ludwig", "hard", "1–4", "90 min", "Build an eccentric castle, room by strange room.",
+    ["Room tiles", "1 Master Builder board", "Money", "Swan / bonus tokens", "1 scoring track + markers", "Player castle boards", "Rules"]),
+  g("lotr", "Lord of the Rings", "hard", "2–5", "60–120 min", "A co-operative trek to destroy the One Ring.",
+    ["1 main board + scenario boards", "Hobbit figures", "1 Sauron figure", "Activity & feature tiles", "Life / corruption track", "Cards", "Rules"]),
+  g("merchants-marauders", "Merchants & Marauders", "hard", "2–4", "150–180 min", "Trade or plunder your way across the Caribbean.",
+    ["1 map board", "Ship miniatures / tokens", "Captain sheets", "Glory & gold", "Commodity tokens", "Rumour, mission & event cards", "Dice", "Rules"]),
+  g("sapiens", "Sapiens", "hard", "2–4", "60 min", "Lead your tribe to thrive through prehistory.",
+    ["1 game board", "Territory / resource tiles", "Player pieces", "Tokens", "Cards", "Rules"]),
+  g("rallyman-gt", "Rallyman GT", "hard", "1–6", "45–60 min", "Push your dice luck racing round the circuit.",
+    ["Track tiles", "Car tokens / miniatures", "Gear & special dice", "Gearbox / dashboard boards", "Cards", "Rules"]),
+  g("junta", "Junta: Viva el Presidente!", "hard", "3–6", "60 min", "Rule a banana republic and grab the budget.",
+    ["1 game board", "Cards", "Money (the budget)", "Player pieces", "Dice", "Rules"]),
 ];
 
 export const DIFFICULTY_ORDER: Difficulty[] = ["easy", "medium", "hard"];
