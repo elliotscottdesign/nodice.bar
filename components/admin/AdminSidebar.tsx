@@ -29,6 +29,7 @@ const NAV: { label: string; href: string; group?: string }[] = [
   { label: "Footer", href: "/admin/content/global/footer", group: "Events" },
   { label: "Galleries", href: "/admin/content/galleries", group: "Events" },
   { label: "Media library", href: "/admin/media", group: "Events" },
+  { label: "Info signs", href: "/admin/info-signs", group: "Events" },
   { label: "Email Templates", href: "/admin/emails", group: "Events" },
 
   { label: "Customers", href: "/admin/customers", group: "Money" },
