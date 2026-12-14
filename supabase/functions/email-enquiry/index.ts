@@ -58,6 +58,45 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Genre → Gmail label. Mirrors enquiry-autodraft's GENRE_LABEL (keep in sync);
+// used on the duplicate path where we read a stored genre without re-classifying.
+const GENRE_LABEL: Record<string, string> = {
+  enquiries: "CRM/Enquiries",
+  operations: "CRM/Operations",
+  partnerships: "CRM/Partnerships",
+  advertising: "CRM/Advertising",
+  spam: "CRM/Spam",
+};
+
+type AutodraftResult = { genre?: string; gmail_label?: string; drafted?: boolean };
+
+// Ask the drafting brain (enquiry-autodraft) to classify this enquiry's genre
+// and, for genuine customer enquiries that match one of our records, write a
+// draft reply onto the row. Best-effort and time-bounded: the enquiry is already
+// saved, so a slow or failing brain must never block or fail the insert — it
+// just means no genre/label came back this run (the scanner will retry).
+async function runAutodraft(enquiryId: string): Promise<AutodraftResult | null> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/enquiry-autodraft`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({ app: APP_TAG, enquiry_id: enquiryId }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!r.ok) return null;
+    return (await r.json().catch(() => null)) as AutodraftResult | null;
+  } catch {
+    return null;
+  }
+}
+
 // Route B2B course-build leads to the Wacky Works bucket. A lead is Wacky Works
 // when it's about a mini/crazy-golf COURSE being built/installed/supplied for a
 // venue (not a customer wanting to come and PLAY). Requires a golf-course
@@ -126,11 +165,35 @@ Deno.serve(async (req) => {
   // Dedupe: already logged this exact email?
   const { data: existing, error: exErr } = await db
     .from("enquiries")
-    .select("id")
+    .select("id, genre")
     .eq("email_message_id", messageId)
     .maybeSingle();
   if (exErr) return json({ error: `Lookup failed: ${exErr.message}` }, 500);
-  if (existing) return json({ ok: true, duplicate: true, id: existing.id });
+  if (existing) {
+    // Hand the scanner a label even on a re-scan, so a thread that wasn't
+    // labelled on the first pass still gets sorted. Use the genre we already
+    // stored (don't re-classify off a later follow-up — that could wrongly
+    // reclassify an established enquiry); only classify if it was never set.
+    let genre = (existing as { genre?: string | null }).genre || "";
+    let gmailLabel = genre ? (GENRE_LABEL[genre] ?? "") : "";
+    let drafted = false;
+    if (!genre) {
+      const ad = await runAutodraft(existing.id);
+      if (ad) {
+        genre = ad.genre || "";
+        gmailLabel = ad.gmail_label || (genre ? (GENRE_LABEL[genre] ?? "") : "");
+        drafted = !!ad.drafted;
+      }
+    }
+    return json({
+      ok: true,
+      duplicate: true,
+      id: existing.id,
+      genre: genre || undefined,
+      gmail_label: gmailLabel || undefined,
+      drafted,
+    });
+  }
 
   const fromName = (b.from_name ?? "").trim().slice(0, 200);
   const subject = (b.subject ?? "").trim().slice(0, 300);
@@ -173,7 +236,8 @@ Deno.serve(async (req) => {
     );
   }
 
-  // Log the full email as the first message on the thread (best-effort).
+  // Log the full email as the first message on the thread. Awaited so the brain
+  // (below) sees the full body when it reads the latest inbound message.
   if (body || subject) {
     await db
       .from("enquiry_messages")
@@ -187,5 +251,14 @@ Deno.serve(async (req) => {
       .then(() => {}, () => {});
   }
 
-  return json({ ok: true, id: enq.id });
+  // Classify the genre (and draft a reply for easy, record-matched enquiries).
+  // Best-effort — the enquiry is already saved; the scanner applies gmail_label.
+  const ad = await runAutodraft(enq.id);
+  return json({
+    ok: true,
+    id: enq.id,
+    genre: ad?.genre,
+    gmail_label: ad?.gmail_label,
+    drafted: !!ad?.drafted,
+  });
 });

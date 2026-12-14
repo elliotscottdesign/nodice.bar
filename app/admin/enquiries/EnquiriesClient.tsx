@@ -188,6 +188,15 @@ const SORT_LABEL: Record<SortKey, string> = {
   size: "Biggest group",
 };
 
+// Suggested-genre chip styling (advisory "Could be…" tag on a card). "enquiries"
+// has no chip — it's the expected default.
+const GENRE_CHIP: Record<string, { label: string; cls: string }> = {
+  operations: { label: "Operations", cls: "border-sky-500/40 text-sky-300" },
+  partnerships: { label: "Partnership", cls: "border-fuchsia-500/40 text-fuchsia-300" },
+  advertising: { label: "Advertising", cls: "border-amber-400/40 text-amber-300" },
+  spam: { label: "Spam", cls: "border-red-500/50 text-red-300" },
+};
+
 function sortEnquiries(
   arr: Enquiry[],
   key: SortKey,
@@ -476,11 +485,11 @@ export default function EnquiriesClient() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [bucket, setBucket] = useState<LeadBucket>("venue");
   const [typeFilter, setTypeFilter] = useState<EnquiryType | "all">("all");
-  // Genre filter — the board shows only real customer "enquiries" by default;
-  // operations / partnerships / advertising / spam are kept but filtered out.
-  // null genre (legacy rows, not yet classified) counts as "enquiries" so
-  // nothing a human hasn't seen ever disappears.
-  const [genreFilter, setGenreFilter] = useState<string>("enquiries");
+  // Genre filter. The genre the brain assigns is only a SUGGESTION ("could
+  // be…") — the human sorts/deletes. So the board shows EVERYTHING by default
+  // (nothing auto-hidden); flip this to focus on one genre. null genre = not
+  // yet classified.
+  const [genreFilter, setGenreFilter] = useState<string>("all");
   // Name / email search box (the only board that lacked one). Client-side,
   // case-insensitive substring — matches the golf/table/pool pages.
   const [search, setSearch] = useState("");
@@ -1331,6 +1340,16 @@ export default function EnquiriesClient() {
                         {e.enquiry_type && e.enquiry_type !== "other" && (
                           <span className="rounded border border-cream/20 px-1.5 py-0.5 font-bold text-cream/70">
                             {ENQUIRY_TYPE_LABEL[e.enquiry_type]}
+                          </span>
+                        )}
+                        {/* Suggested genre — advisory only ("could be…"); the
+                            human confirms by keeping, archiving or deleting. */}
+                        {e.genre && e.genre !== "enquiries" && GENRE_CHIP[e.genre] && (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-bold ${GENRE_CHIP[e.genre].cls}`}
+                            title="Auto-sorter's guess — check and keep, archive or delete"
+                          >
+                            Could be {GENRE_CHIP[e.genre].label}
                           </span>
                         )}
                         {e.requested_date && (

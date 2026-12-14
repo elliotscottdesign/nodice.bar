@@ -65,8 +65,8 @@ var SELF_ADDRESSES = [
   "rhys@nodice.bar"
 ];
 
-// Only treat an email as an enquiry if the subject/body mentions one of these.
-// Generous on purpose. Leave the array empty ([]) to capture everything.
+// (No longer used as a gate — the server now classifies EVERY inbound into a
+// genre, so all real mail is captured and sorted. Kept for reference / fallback.)
 var ENQUIRY_WORDS = [
   "party", "parties", "book", "booking", "reserve", "reservation",
   "event", "enquir", "inquir", "hire", "private", "function", "birthday",
@@ -293,10 +293,12 @@ function processThread_(thread, label, inbox, fromSpam) {
 
   var subject = picked.msg.getSubject() || "";
   var body = (picked.msg.getPlainBody() || "").slice(0, 8000);
-  if (!looksLikeEnquiry_(subject + " " + body)) {
-    if (!fromSpam) thread.addLabel(label);
-    return "skipped";
-  }
+  // No keyword gate any more: EVERY real inbound (a human sender, not one of our
+  // own addresses and not an automated/bulk sender) is posted. The server
+  // classifies each into a genre — enquiries / operations / partnerships /
+  // advertising / spam — so nothing is lost: non-enquiries are still recorded
+  // and labelled, just filtered out of the CRM's default view. Automated/bulk
+  // and our own replies were already dropped by pickEnquiryMessage_ above.
 
   var payload = {
     app: APP_TAG,
@@ -319,6 +321,8 @@ function processThread_(thread, label, inbox, fromSpam) {
     });
     var code = res.getResponseCode();
     if (code >= 200 && code < 300) {
+      // Apply the genre label the server chose (CRM/Enquiries, CRM/Spam, …).
+      applyGenreLabel_(thread, res);
       // Rescue a genuine enquiry out of spam into the inbox.
       if (fromSpam) { try { thread.moveToInbox(); } catch (e3) {} }
       thread.addLabel(label);
@@ -371,9 +375,22 @@ function whoAmI_() {
   return Session.getActiveUser().getEmail() ||
          Session.getEffectiveUser().getEmail() || "unknown";
 }
-function getOrCreateLabel_() {
-  return GmailApp.getUserLabelByName(LABEL_NAME) ||
-         GmailApp.createLabel(LABEL_NAME);
+function getOrCreateLabel_(name) {
+  var n = name || LABEL_NAME;
+  return GmailApp.getUserLabelByName(n) || GmailApp.createLabel(n);
+}
+// Apply the genre label the server chose for this thread (e.g. "CRM/Enquiries"),
+// nested under "CRM/". Reads gmail_label off email-enquiry's JSON response.
+function applyGenreLabel_(thread, res) {
+  try {
+    var data = JSON.parse(res.getContentText() || "{}");
+    var name = data && data.gmail_label;
+    if (name && typeof name === "string" && name.indexOf("CRM/") === 0) {
+      thread.addLabel(getOrCreateLabel_(name));
+    }
+  } catch (e) {
+    Logger.log("Genre label error: " + e);
+  }
 }
 function parseEmail_(fromHeader) {
   var m = (fromHeader || "").match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
