@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import PageHero from "@/components/PageHero";
 import { useContent } from "@/lib/content";
 import {
-  BOARD_GAMES,
   DIFFICULTY_ORDER,
   DIFFICULTY_LABEL,
   DIFFICULTY_BLURB,
@@ -29,7 +28,7 @@ export default function BoardGamesPage() {
   );
 
   const [game, setGame] = useState("");
-  const questionRef = useRef<HTMLTextAreaElement | null>(null);
+  const questionRef = useRef<HTMLTextAreaElement>(null);
 
   // Tap "Ask the rules helper" on a card → preselect that game, reveal and
   // scroll the helper into view (block:center + rAF per the house UX rule).
@@ -120,7 +119,7 @@ function GameCard({ game, onAsk }: { game: BoardGame; onAsk: () => void }) {
 type HelperProps = {
   game: string;
   setGame: (s: string) => void;
-  questionRef: React.RefObject<HTMLTextAreaElement | null>;
+  questionRef: React.RefObject<HTMLTextAreaElement>;
 };
 
 function RulesHelper({ game, setGame, questionRef }: HelperProps) {
