@@ -2589,6 +2589,7 @@ function EnquiryDrawer({
   const [notes, setNotes] = useState(enquiry.notes);
   const [editNotes, setEditNotes] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [chaseOpen, setChaseOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -2635,6 +2636,7 @@ function EnquiryDrawer({
     setNotes(enquiry.notes);
     setEditNotes(false);
     setNotesOpen(false);
+    setChaseOpen(false);
     loadEnquiryMessages(enquiry.id)
       .then(setMessages)
       .catch(() => setMessages([]));
@@ -2692,8 +2694,27 @@ function EnquiryDrawer({
               {STATUS_LABEL[st]}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setChaseOpen((v) => !v)}
+            className={`ml-auto rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+              chaseOpen || enquiry.followup_at
+                ? "border-amber-400/60 bg-amber-400/10 text-amber-300"
+                : "border-cream/15 text-cream/55 hover:border-cream/40"
+            }`}
+            title="Follow-up date, pipeline and type"
+          >
+            {enquiry.followup_at ? "⚑ Chase · set" : "⚑ Chase"}{" "}
+            <span
+              className={`inline-block transition-transform ${chaseOpen ? "rotate-90" : ""}`}
+            >
+              ▸
+            </span>
+          </button>
         </div>
 
+        {chaseOpen && (
+          <>
         <SectionDivider label="Chase & routing" tone="amber" />
 
         {/* Follow up — chase this customer on a date (default 7 days). Moves it
@@ -2805,6 +2826,8 @@ function EnquiryDrawer({
             <span>✓ Linked event created</span>
             <span>Open in Events →</span>
           </a>
+        )}
+          </>
         )}
 
         <SectionDivider label="Booking & fulfilment" tone="teal" />
