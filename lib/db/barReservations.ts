@@ -87,10 +87,6 @@ export type DbBarReservation = {
   /** When the manager locked the final arrived headcount (end of night).
    *  null = still open to edit. */
   arrived_locked_at: string | null;
-  /** Fri/Sat "Book a Base": which of the 5 bases (1–5) this booking sits on.
-   *  Base 1 = Tables 1&2 … Base 5 = Tables 9&10. NULL = not yet assigned.
-   *  Staff-assigned in the CRM; the customer only books "a base". */
-  base_number: number | null;
   // ── No-show deposit (£10/head card hold) ──────────────────────────
   /** Heads the deposit was sized for (defaults to party_size). */
   deposit_heads: number | null;
@@ -135,38 +131,6 @@ export async function clearBarReservationPoster(id: string): Promise<void> {
   const { error } = await supabase()
     .from("bar_reservations")
     .update({ poster_url: null, poster_recipe: null })
-    .eq("id", id);
-  if (error) throw error;
-}
-
-// ── Fri/Sat "Book a Base" ─────────────────────────────────────────────
-// On Friday & Saturday nights the floor runs as 5 whole-night bases, each a
-// pair of tables. The customer books "a base"; staff then assign WHICH base so
-// two groups never land on the same one. (One table is physically removed for
-// elbow room — not tracked here; there are exactly 5 assignable bases.)
-export const FRI_SAT_BASES = [1, 2, 3, 4, 5] as const;
-export const BASE_TABLE_LABEL: Record<number, string> = {
-  1: "Tables 1 & 2",
-  2: "Tables 3 & 4",
-  3: "Tables 5 & 6",
-  4: "Tables 7 & 8",
-  5: "Tables 9 & 10",
-};
-/** True for a Friday or Saturday (the Book-a-Base nights). iso = "YYYY-MM-DD". */
-export function isBaseNightIso(iso: string): boolean {
-  const d = new Date(`${iso}T00:00:00Z`).getUTCDay();
-  return d === 5 || d === 6;
-}
-
-// Assign (or clear with null) which base a Fri/Sat booking sits on. Minimal
-// update, no select-back — the caller reloads the list.
-export async function setBarReservationBase(
-  id: string,
-  base_number: number | null,
-): Promise<void> {
-  const { error } = await supabase()
-    .from("bar_reservations")
-    .update({ base_number })
     .eq("id", id);
   if (error) throw error;
 }
