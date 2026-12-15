@@ -210,6 +210,66 @@ Deno.serve(async (req) => {
     .filter(Boolean)
     .join("\n");
 
+  // ── Thread grouping ──────────────────────────────────────────────────
+  // A reply landing in an existing email thread (e.g. "Re: Staff party 21st
+  // December") must APPEND to that conversation's enquiry, not spawn a
+  // duplicate. Gmail keeps the subject across a thread, so match the most
+  // recent enquiry from the SAME sender with the SAME normalised subject
+  // (leading Re:/Fwd:/Fw: stripped). Keyed on sender+subject because the
+  // scanner posts per-message ids, not a Gmail thread id. No match → falls
+  // through to a fresh enquiry below, exactly as before.
+  const stripRe = (s: string) =>
+    s.replace(/^(\s*(re|fwd|fw)\s*:\s*)+/i, "").trim().toLowerCase();
+  const normSubject = stripRe(subject);
+  if (normSubject.length >= 3) {
+    const since = new Date(
+      Date.now() - 180 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    const { data: recent } = await db
+      .from("enquiries")
+      .select("id, event_type, genre")
+      .eq("contact_email", fromEmail)
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(25);
+    const match = (recent ?? []).find(
+      (e) => stripRe(String((e as { event_type?: string }).event_type ?? "")) === normSubject,
+    ) as { id: string; genre?: string | null } | undefined;
+    if (match) {
+      // Append this message to the existing conversation — unless it's already
+      // on the thread (re-scan guard, now that we store the gmail id).
+      const { data: dupMsg } = await db
+        .from("enquiry_messages")
+        .select("id")
+        .eq("enquiry_id", match.id)
+        .eq("gmail_message_id", messageId)
+        .maybeSingle();
+      if (!dupMsg && (body || subject)) {
+        await db
+          .from("enquiry_messages")
+          .insert({
+            enquiry_id: match.id,
+            direction: "in",
+            channel: "email",
+            subject,
+            body: body || "(no body)",
+            gmail_message_id: messageId,
+          })
+          .then(() => {}, () => {});
+      }
+      // Draft a reply to the new inbound so the office sees it waiting.
+      const ad = await runAutodraft(match.id);
+      return json({
+        ok: true,
+        appended: true,
+        id: match.id,
+        genre: ad?.genre ?? (match.genre || undefined),
+        gmail_label: ad?.gmail_label,
+        drafted: !!ad?.drafted,
+      });
+    }
+  }
+
   const { data: enq, error: insErr } = await db
     .from("enquiries")
     .insert({
@@ -247,6 +307,7 @@ Deno.serve(async (req) => {
         channel: "email",
         subject,
         body: body || "(no body)",
+        gmail_message_id: messageId,
       })
       .then(() => {}, () => {});
   }
