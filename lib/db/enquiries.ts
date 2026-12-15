@@ -590,6 +590,14 @@ const FALLBACK_GAMES: PartyOption[] = [
   { id: "karaoke", name: "Karaoke", price: 10, desc: "", perHead: false },
 ];
 
+// Always-available CRM-only package add-ons (not in the public Xmas config) —
+// venue extras the office can drop into any package. Merged into the
+// entertainment section so they show even once the live config loads. perHead
+// so the office sets how many per guest with the +/- stepper.
+const CRM_ADDONS: PartyOption[] = [
+  { id: "token_bags", name: "Token bags", price: 4, desc: "5 game tokens per bag", perHead: true },
+];
+
 // Load all three sections LIVE: drinks + entertainment from the office Xmas
 // Packages editor (xmas-packages fn), food from the On A Roll Xmas menu (menu
 // fn, getXmasMenu) — the exact same sources the public builder uses, so a price
@@ -687,6 +695,16 @@ export async function loadPartyBuilderSections(): Promise<PartySections> {
   }
 
   food = food.filter((f) => f.name && f.price > 0);
+
+  // Append the fixed CRM add-ons (e.g. token bags), skipping any the live
+  // config already provides under the same id or name.
+  const haveIds = new Set(entertainment.map((e) => e.id));
+  const haveNames = new Set(entertainment.map((e) => e.name.toLowerCase()));
+  for (const a of CRM_ADDONS) {
+    if (haveIds.has(a.id) || haveNames.has(a.name.toLowerCase())) continue;
+    entertainment = [...entertainment, a];
+  }
+
   return { food, drinks, entertainment };
 }
 

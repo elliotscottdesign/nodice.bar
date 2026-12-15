@@ -2788,6 +2788,7 @@ function EnquiryDrawer({
   const [editNotes, setEditNotes] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [chaseOpen, setChaseOpen] = useState(false);
+  const [fulfilOpen, setFulfilOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -2835,6 +2836,7 @@ function EnquiryDrawer({
     setEditNotes(false);
     setNotesOpen(false);
     setChaseOpen(false);
+    setFulfilOpen(false);
     loadEnquiryMessages(enquiry.id)
       .then(setMessages)
       .catch(() => setMessages([]));
@@ -3027,18 +3029,6 @@ function EnquiryDrawer({
         )}
           </>
         )}
-
-        <SectionDivider label="Booking & fulfilment" tone="teal" />
-
-        <FulfilmentSection enquiry={enquiry} onReload={onReload} />
-
-        {enquiry.linked_kind === "booking" && enquiry.linked_id && (
-          <div className="mt-3">
-            <BookingEditSection enquiry={enquiry} onReload={onReload} />
-          </div>
-        )}
-
-        <PosterSection enquiry={enquiry} onReload={onReload} />
 
         <SectionDivider label="Enquiry details" tone="cream" />
 
@@ -3239,6 +3229,45 @@ function EnquiryDrawer({
             </button>
           </div>
         </div>
+
+        {/* Booking & fulfilment — the heavy stuff (create booking, pool time,
+            payment, package builder, kitchen brief). Collapsed by default and
+            parked below the email thread so the drawer opens on the message. */}
+        <div className="mb-3 mt-7">
+          <button
+            type="button"
+            onClick={() => setFulfilOpen((v) => !v)}
+            className="flex w-full items-center gap-2"
+          >
+            <span className="h-2 w-2 rounded-full bg-plonkTeal" />
+            <span className="text-[11px] font-bold uppercase tracking-widest text-plonkTeal">
+              Booking & fulfilment
+            </span>
+            <span className="h-px flex-1 bg-plonkTeal/25" />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/70">
+              {fulfilOpen ? "Hide" : "Open"}
+            </span>
+            <span
+              className={`text-plonkTeal/70 transition-transform ${fulfilOpen ? "rotate-90" : ""}`}
+            >
+              ▸
+            </span>
+          </button>
+        </div>
+
+        {fulfilOpen && (
+          <>
+            <FulfilmentSection enquiry={enquiry} onReload={onReload} />
+
+            {enquiry.linked_kind === "booking" && enquiry.linked_id && (
+              <div className="mt-3">
+                <BookingEditSection enquiry={enquiry} onReload={onReload} />
+              </div>
+            )}
+
+            <PosterSection enquiry={enquiry} onReload={onReload} />
+          </>
+        )}
 
         <SectionDivider label="Manage" tone="cream" />
 
