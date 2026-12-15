@@ -12,7 +12,6 @@ import {
   GENRE_LABEL,
   GENRE_EMOJI,
   gamesByDifficulty,
-  basePos,
   timeMidMin,
   bggUrl,
   idForName,
@@ -37,14 +36,16 @@ const YELLOW = "#E8C547";
 // 48 fonts. These four + Bebas are loaded in app/layout.tsx. `scale` balances the
 // wide faces (Bungee, Archivo Black) against the condensed ones so a name sits on
 // one line at a similar visual size.
-const SPINNER_FONTS: { family: string; scale: number }[] = [
-  { family: "'Bebas Neue', Impact, sans-serif", scale: 1 },
-  { family: "'Anton', Impact, sans-serif", scale: 0.92 },
-  { family: "'Staatliches', Impact, sans-serif", scale: 1 },
-  { family: "'Archivo Black', system-ui, sans-serif", scale: 0.66 },
-  { family: "'Bungee', system-ui, sans-serif", scale: 0.6 },
+// cw = approx uppercase glyph width in em, used to shrink long names so they
+// always fit the row (no cut-off) — especially on a phone.
+const SPINNER_FONTS: { family: string; scale: number; cw: number }[] = [
+  { family: "'Bebas Neue', Impact, sans-serif", scale: 1, cw: 0.38 },
+  { family: "'Anton', Impact, sans-serif", scale: 0.92, cw: 0.46 },
+  { family: "'Staatliches', Impact, sans-serif", scale: 1, cw: 0.42 },
+  { family: "'Archivo Black', system-ui, sans-serif", scale: 0.66, cw: 0.66 },
+  { family: "'Bungee', system-ui, sans-serif", scale: 0.6, cw: 0.92 },
 ];
-function fontForGame(id: string): { family: string; scale: number } {
+function fontForGame(id: string): { family: string; scale: number; cw: number } {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return SPINNER_FONTS[h % SPINNER_FONTS.length];
@@ -122,88 +123,13 @@ export default function BoardGamesPage() {
   );
 }
 
-// ---------- The interactive scatter map ----------
-type Dims = { w: number; h: number };
-
-// Split a game name across (at most) two balanced lines, so the label reads big
-// without stretching wide. Single-word names stay on one line.
-function wrapName(name: string): string[] {
-  const words = name.split(" ");
-  if (words.length < 2) return [name];
-  let best = [name];
-  let bestScore = Infinity;
-  for (let i = 1; i < words.length; i++) {
-    const l1 = words.slice(0, i).join(" ");
-    const l2 = words.slice(i).join(" ");
-    const score = Math.max(l1.length, l2.length);
-    if (score < bestScore) {
-      bestScore = score;
-      best = [l1, l2];
-    }
-  }
-  return best;
-}
-
-// De-overlap the games on a plane of w×h pixels. Each game starts at its base
-// position (players × time) and gets nudged apart from its neighbours so no two
-// labels sit on top of each other. Runs over ALL games so positions stay put
-// when filters change (filtering only dims the out-of-scope labels).
-function layoutGames(w: number, h: number, fontPx: number): Map<string, { left: number; top: number }> {
-  const pad = 6;
-  const pts = BOARD_GAMES.map((gm) => {
-    const b = basePos(gm);
-    const lines = wrapName(gm.name);
-    const widest = Math.max(...lines.map((l) => l.length));
-    return {
-      id: gm.id,
-      x: b.x * w,
-      y: b.y * h,
-      hw: (widest * fontPx * 0.54 + 14) / 2,
-      hh: (lines.length * fontPx * 1.05) / 2 + 3,
-    };
-  });
-  for (let iter = 0; iter < 160; iter++) {
-    for (let i = 0; i < pts.length; i++) {
-      for (let j = i + 1; j < pts.length; j++) {
-        const a = pts[i];
-        const b = pts[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const ox = a.hw + b.hw + 7 - Math.abs(dx);
-        const oy = a.hh + b.hh + 6 - Math.abs(dy);
-        if (ox > 0 && oy > 0) {
-          if (ox < oy) {
-            const s = ((dx < 0 ? -1 : 1) * ox) / 2;
-            a.x -= s;
-            b.x += s;
-          } else {
-            const s = ((dy < 0 ? -1 : 1) * oy) / 2;
-            a.y -= s;
-            b.y += s;
-          }
-        }
-      }
-    }
-    for (const p of pts) {
-      p.x = Math.max(p.hw + pad, Math.min(w - p.hw - pad, p.x));
-      p.y = Math.max(p.hh + pad, Math.min(h - p.hh - pad, p.y));
-    }
-  }
-  const out = new Map<string, { left: number; top: number }>();
-  for (const p of pts) out.set(p.id, { left: (p.x / w) * 100, top: (p.y / h) * 100 });
-  return out;
-}
-
 function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
-  const planeRef = useRef<HTMLDivElement | null>(null);
-  const [dims, setDims] = useState<Dims>({ w: 0, h: 0 });
   const [diff, setDiff] = useState<Difficulty | "all">("all");
   const [genresOff, setGenresOff] = useState<Set<Genre>>(new Set());
   const [showGenres, setShowGenres] = useState(false);
   const [selected, setSelected] = useState<BoardGame | null>(null);
-  // Default to the familiar lists; the scatter map and spinner reel are openable
-  // alternatives.
-  const [view, setView] = useState<"list" | "map" | "spinner">("list");
+  // Spinner reel is the main/default view; the grid is a clickable alternative.
+  const [view, setView] = useState<"list" | "spinner">("spinner");
 
   // The spinner's order: grouped by difficulty (easy→hard), then shortest game
   // first within each — so the reel's colour sweeps as it spins through.
@@ -240,33 +166,6 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
     })),
   ];
 
-  // Measure the plane so the de-overlap uses real pixels — this is what makes it
-  // work on a phone: fewer pixels → the same spreading maths just packs tighter,
-  // and filtering opens it back up. Debounced to the next frame.
-  useEffect(() => {
-    const el = planeRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let raf = 0;
-    const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        setDims({ w: el.clientWidth, h: el.clientHeight });
-      });
-    });
-    ro.observe(el);
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-    };
-    // Re-attach when the map view mounts (the plane only exists in map view).
-  }, [view]);
-
-  const fontPx = dims.w > 0 && dims.w < 560 ? 12.5 : 16;
-  const positions = useMemo(
-    () => (dims.w > 40 && dims.h > 40 ? layoutGames(dims.w, dims.h, fontPx) : null),
-    [dims.w, dims.h, fontPx],
-  );
-
   const isActive = (gm: BoardGame) =>
     (diff === "all" || gm.difficulty === diff) && !genresOff.has(gm.genre);
 
@@ -289,71 +188,64 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   return (
     <section className="px-5 pb-20 pt-2 sm:px-6">
       <div className="mx-auto max-w-5xl">
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-4">
           <h2
             className="font-display text-2xl uppercase tracking-wider sm:text-3xl"
             style={{ color: YELLOW }}
           >
             All our games
           </h2>
-          {/* Lists (default) / Map view toggle */}
-          <div className="flex shrink-0 rounded-full border border-cream/15 p-1">
-            <button
-              type="button"
-              onClick={() => setView("list")}
-              aria-pressed={view === "list"}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                view === "list" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
-              }`}
-            >
-              ☰ Lists
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("map")}
-              aria-pressed={view === "map"}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                view === "map" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
-              }`}
-            >
-              ✦ Map
-            </button>
+        </div>
+
+        {/* Controls: difficulty segmented control + view toggle on one line (desktop) */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {/* Difficulty — segmented control; active segment = opaque difficulty tint */}
+          <div className="flex w-full overflow-hidden rounded-xl border border-cream/15 sm:w-auto">
+            {diffSegs.map((o, idx) => {
+              const active = diff === o.key;
+              return (
+                <button
+                  key={o.key}
+                  type="button"
+                  onClick={() => setDiff(o.key)}
+                  aria-pressed={active}
+                  className={`flex-1 whitespace-nowrap px-3 py-2.5 text-sm font-semibold transition sm:flex-none sm:px-5 ${
+                    idx > 0 ? "border-l border-cream/15" : ""
+                  }`}
+                  style={{
+                    background: active ? o.tint ?? "#2b2b30" : "transparent",
+                    color: active ? o.color ?? "#F4EFE6" : "rgba(238,230,216,0.5)",
+                  }}
+                >
+                  {o.label}
+                  <span className="opacity-55"> · {o.count}</span>
+                </button>
+              );
+            })}
+          </div>
+          {/* Spin (default) / Grid view toggle */}
+          <div className="flex shrink-0 self-start rounded-full border border-cream/15 p-1 sm:self-auto">
             <button
               type="button"
               onClick={() => setView("spinner")}
               aria-pressed={view === "spinner"}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                 view === "spinner" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
               }`}
             >
               🎰 Spin
             </button>
+            <button
+              type="button"
+              onClick={() => setView("list")}
+              aria-pressed={view === "list"}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                view === "list" ? "bg-white/15 text-cream" : "text-cream/50 hover:text-cream"
+              }`}
+            >
+              ☰ Grid
+            </button>
           </div>
-        </div>
-
-        {/* Difficulty — segmented control; active segment = opaque difficulty tint */}
-        <div className="flex w-full overflow-hidden rounded-xl border border-cream/15 sm:inline-flex sm:w-auto">
-          {diffSegs.map((o, idx) => {
-            const active = diff === o.key;
-            return (
-              <button
-                key={o.key}
-                type="button"
-                onClick={() => setDiff(o.key)}
-                aria-pressed={active}
-                className={`flex-1 whitespace-nowrap px-3 py-2.5 text-sm font-semibold transition sm:flex-none sm:px-5 ${
-                  idx > 0 ? "border-l border-cream/15" : ""
-                }`}
-                style={{
-                  background: active ? o.tint ?? "#2b2b30" : "transparent",
-                  color: active ? o.color ?? "#F4EFE6" : "rgba(238,230,216,0.5)",
-                }}
-              >
-                {o.label}
-                <span className="opacity-55"> · {o.count}</span>
-              </button>
-            );
-          })}
         </div>
 
         {/* Genre filter — collapsed by default so the controls stay tidy */}
@@ -410,76 +302,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
         </p>
 
         {/* The scatter plane (map view only) */}
-        {view === "map" ? (
-        <div
-          ref={planeRef}
-          className="relative mt-2 w-full overflow-hidden rounded-2xl border border-cream/10 bg-black/50"
-          style={{ aspectRatio: dims.w > 0 && dims.w < 560 ? "2 / 3" : "4 / 3" }}
-        >
-          {/* faint centre cross + axis hints (don't catch taps) */}
-          <div className="pointer-events-none absolute inset-0 select-none">
-            <div className="absolute left-1/2 top-0 h-full w-px bg-cream/5" />
-            <div className="absolute left-0 top-1/2 h-px w-full bg-cream/5" />
-            <span className="absolute left-2 top-2 text-[10px] font-semibold uppercase tracking-wider text-cream/25">
-              ↑ quick
-            </span>
-            <span className="absolute bottom-2 left-2 text-[10px] font-semibold uppercase tracking-wider text-cream/25">
-              ↓ settle in
-            </span>
-            <span className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] font-semibold uppercase tracking-wider text-cream/25">
-              few players → big group
-            </span>
-          </div>
-
-          {positions &&
-            BOARD_GAMES.map((gm) => {
-              const pos = positions.get(gm.id);
-              if (!pos) return null;
-              const active = isActive(gm);
-              const isSel = selected?.id === gm.id;
-              return (
-                <button
-                  key={gm.id}
-                  type="button"
-                  onClick={() => active && setSelected(gm)}
-                  tabIndex={active ? 0 : -1}
-                  aria-hidden={!active}
-                  title={active ? `${gm.name} — ${gm.players} players · ${gm.time}` : undefined}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-center font-display uppercase leading-[1.03] tracking-tight transition-all duration-200"
-                  style={{
-                    left: `${pos.left}%`,
-                    top: `${pos.top}%`,
-                    fontSize: `${fontPx}px`,
-                    color: active ? DIFFICULTY_COLOR[gm.difficulty] : "rgba(245,240,230,0.9)",
-                    opacity: active ? 1 : 0.1,
-                    pointerEvents: active ? "auto" : "none",
-                    zIndex: isSel ? 30 : active ? 10 : 1,
-                    background: isSel ? DIFFICULTY_COLOR[gm.difficulty] : "transparent",
-                    transform: `translate(-50%, -50%) scale(${isSel ? 1.18 : 1})`,
-                    boxShadow: isSel ? "0 2px 12px rgba(0,0,0,0.6)" : "none",
-                    filter: isSel ? "none" : undefined,
-                  }}
-                >
-                  {wrapName(gm.name).map((ln, i) => (
-                    <span
-                      key={i}
-                      className="block whitespace-nowrap"
-                      style={{ color: isSel ? "#0d0d0f" : undefined }}
-                    >
-                      {ln}
-                    </span>
-                  ))}
-                </button>
-              );
-            })}
-
-          {!positions && (
-            <div className="absolute inset-0 flex items-center justify-center text-sm text-cream/40">
-              Loading the map…
-            </div>
-          )}
-        </div>
-        ) : view === "spinner" ? (
+        {view === "spinner" ? (
           <GamesSpinner
             games={spinnerGames}
             selected={selected}
@@ -487,7 +310,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
             onAsk={onAsk}
           />
         ) : (
-          /* Colour-coded lists (default view) */
+          /* Colour-coded grid (matches the spinner's tints) */
           <div className="mt-2 space-y-8">
             {DIFFICULTY_ORDER.filter((d) => diff === "all" || diff === d).map((d) => {
               const games = gamesByDifficulty(d).filter((gm) => !genresOff.has(gm.genre));
@@ -498,10 +321,6 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
                     className="mb-3 flex items-center gap-2 font-display text-xl uppercase tracking-wider"
                     style={{ color: DIFFICULTY_COLOR[d] }}
                   >
-                    <span
-                      className="inline-block h-3 w-3 rounded-full"
-                      style={{ background: DIFFICULTY_COLOR[d] }}
-                    />
                     {DIFFICULTY_LABEL[d]}
                     <span className="text-sm font-semibold text-cream/40">· {games.length}</span>
                   </h3>
@@ -513,18 +332,22 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
                           key={gm.id}
                           type="button"
                           onClick={() => setSelected(gm)}
-                          className="rounded-xl border bg-white/5 p-3 text-left transition hover:bg-white/10"
+                          className="rounded-xl border p-3 text-left transition hover:brightness-125"
                           style={{
-                            borderColor: isSel ? DIFFICULTY_COLOR[d] : "rgba(245,240,230,0.12)",
-                            borderLeftWidth: 3,
-                            borderLeftColor: DIFFICULTY_COLOR[d],
+                            background: DIFF_TINT[d],
+                            borderColor: isSel
+                              ? DIFFICULTY_COLOR[d]
+                              : "rgba(245,240,230,0.08)",
                           }}
                         >
-                          <div className="font-display text-base uppercase leading-tight tracking-tight text-white">
+                          <div
+                            className="font-display text-base uppercase leading-tight tracking-tight"
+                            style={{ color: DIFFICULTY_COLOR[d] }}
+                          >
                             {gm.name}
                           </div>
-                          <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-cream/45">
-                            {gm.players} · {gm.time}
+                          <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-cream/55">
+                            {gm.players} players · {gm.time}
                           </div>
                         </button>
                       );
@@ -677,9 +500,23 @@ function GamesSpinner({
   const reelRef = useRef<HTMLDivElement | null>(null);
   const settleRef = useRef<number | undefined>(undefined);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [reelW, setReelW] = useState(0);
   const ROW = 100;
   const H = 520;
   const pad = (H - ROW) / 2;
+  const STAT_W = 112; // w-28 stat block + padding/gap allowance
+  const nameW = (reelW > 0 ? reelW : 320) - STAT_W - 52;
+
+  // Measure the reel so names can be auto-shrunk to fit — no cut-off on a phone.
+  useEffect(() => {
+    const el = reelRef.current;
+    if (!el) return;
+    const update = () => setReelW(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Colour anchors = the centre index of each difficulty block in the sorted
   // list. hueAt() lerps between them so the reel's colour BLENDS smoothly from
@@ -782,7 +619,13 @@ function GamesSpinner({
                     className="flex-1 truncate text-center"
                     style={{
                       fontFamily: f.family,
-                      fontSize: `${(isAct ? 38 : 26) * f.scale}px`,
+                      fontSize: `${Math.max(
+                        13,
+                        Math.min(
+                          (isAct ? 38 : 26) * f.scale,
+                          nameW / Math.max(1, gm.name.length * f.cw),
+                        ),
+                      )}px`,
                       lineHeight: 1,
                       color: nameCol,
                     }}
