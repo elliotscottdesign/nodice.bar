@@ -231,6 +231,138 @@ function toBullets(text: string): string[] {
   return parts.map((p) => p.replace(/^[-•*]\s*/, "")).filter(Boolean);
 }
 
+// Trim a message down to just the new, relevant text: drop the quoted
+// reply-chain ("On <date> … wrote:" + >-prefixed lines) and the trailing
+// signature block (after a "-- " delimiter). Returns both the clean text and
+// the raw, so the UI can offer "show full email". Never returns empty when the
+// raw had content — if the whole thing was quote/signature, hadMore is true and
+// clean is "" so the UI shows a tidy placeholder.
+function trimMessageBody(raw: string): { clean: string; hadMore: boolean } {
+  const full = (raw || "").replace(/\r\n/g, "\n");
+  if (!full.trim()) return { clean: "", hadMore: false };
+  let lines = full.split("\n");
+
+  const cutAt = (test: (l: string) => boolean) => {
+    for (let i = 0; i < lines.length; i++) {
+      if (test(lines[i])) {
+        lines = lines.slice(0, i);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Quoted-reply header: "On <date> … wrote:" (Gmail / Apple Mail).
+  cutAt((l) => /^\s*On\b.*\bwrote:\s*$/i.test(l));
+  // First run of quoted (">") lines onward.
+  cutAt((l) => /^\s*>/.test(l));
+  // "-----Original Message-----" / "From: … Sent: …" Outlook-style headers.
+  cutAt((l) => /^\s*-{2,}\s*Original Message\s*-{2,}\s*$/i.test(l));
+  // Signature delimiter "-- " (standard) — only cut if it's a lone marker line.
+  cutAt((l) => /^--\s?$/.test(l));
+
+  const clean = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const hadMore = clean.length < full.trim().length;
+  return { clean, hadMore };
+}
+
+// A single conversation message body — shows just the new text by default,
+// with a tap to reveal the full raw email (quotes + signature).
+function MessageBody({ body }: { body: string }) {
+  const [full, setFull] = useState(false);
+  const { clean, hadMore } = trimMessageBody(body);
+  const shown = full ? (body || "").replace(/\r\n/g, "\n").trim() : clean;
+  return (
+    <div>
+      {shown ? (
+        <div className="whitespace-pre-wrap text-cream/85">{shown}</div>
+      ) : (
+        <div className="text-[11px] italic text-cream/35">
+          (No new text — just the quoted email below.)
+        </div>
+      )}
+      {hadMore && (
+        <button
+          type="button"
+          onClick={() => setFull((v) => !v)}
+          className="mt-1 text-[9px] font-bold uppercase tracking-wider text-cream/35 hover:text-cream/60"
+        >
+          {full ? "Hide quoted / signature" : "Show full email"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// Inline tag picker on a board card — tap the tag to re-file the enquiry
+// without opening it. Stops the click from opening the drawer.
+function CardTagPicker({
+  value,
+  onPick,
+}: {
+  value: EnquiryType | null | undefined;
+  onPick: (ty: EnquiryType) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (ev: MouseEvent) => {
+      if (ref.current && !ref.current.contains(ev.target as Node))
+        setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+  const cur = value || "other";
+  const isSet = cur !== "other";
+  return (
+    <div ref={ref} className="relative inline-block">
+      <button
+        type="button"
+        onClick={(ev) => {
+          ev.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title="Tap to change the tag"
+        className={`rounded border px-1.5 py-0.5 font-bold transition ${
+          isSet
+            ? "border-cream/25 text-cream/75 hover:border-plonkTeal/60 hover:text-plonkTeal"
+            : "border-dashed border-cream/20 text-cream/35 hover:border-plonkTeal/50 hover:text-plonkTeal/80"
+        }`}
+      >
+        {isSet ? ENQUIRY_TYPE_LABEL[cur as EnquiryType] : "+ Tag"}
+        <span className="ml-0.5 opacity-50">▾</span>
+      </button>
+      {open && (
+        <div
+          onClick={(ev) => ev.stopPropagation()}
+          className="absolute left-0 top-full z-50 mt-1 grid max-h-64 w-36 grid-cols-2 gap-0.5 overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl"
+        >
+          {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[]).map((ty) => (
+            <button
+              key={ty}
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                if (ty !== cur) onPick(ty);
+                setOpen(false);
+              }}
+              className={`rounded px-2 py-1 text-left text-[10px] font-bold uppercase tracking-wider transition ${
+                ty === cur
+                  ? "bg-plonkTeal/15 text-plonkTeal"
+                  : "text-cream/65 hover:bg-cream/10 hover:text-cream"
+              }`}
+            >
+              {ENQUIRY_TYPE_LABEL[ty]}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function escapeText(s: string): string {
   return (s || "").replace(/[&<>]/g, (c) =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;",
@@ -803,6 +935,19 @@ export default function EnquiriesClient() {
     }
   }
 
+  // Re-tag an enquiry straight from its card (no need to open the drawer).
+  async function setType(id: string, ty: EnquiryType) {
+    setEnquiries((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, enquiry_type: ty } : e)),
+    ); // optimistic — chip flips instantly
+    try {
+      await updateEnquiry(id, { enquiry_type: ty });
+    } catch (e) {
+      setErr(describe(e, "Couldn't change the tag."));
+      await reload();
+    }
+  }
+
   const open =
     enquiries.find((e) => e.id === openId) ||
     (extraOpen && extraOpen.id === openId ? extraOpen : null);
@@ -1337,11 +1482,10 @@ export default function EnquiriesClient() {
                             {shortDate(new Date(e.followup_at))}
                           </span>
                         )}
-                        {e.enquiry_type && e.enquiry_type !== "other" && (
-                          <span className="rounded border border-cream/20 px-1.5 py-0.5 font-bold text-cream/70">
-                            {ENQUIRY_TYPE_LABEL[e.enquiry_type]}
-                          </span>
-                        )}
+                        <CardTagPicker
+                          value={e.enquiry_type}
+                          onPick={(ty) => setType(e.id, ty)}
+                        />
                         {/* Suggested genre — advisory only ("could be…"); the
                             human confirms by keeping, archiving or deleting. */}
                         {e.genre && e.genre !== "enquiries" && GENRE_CHIP[e.genre] && (
@@ -2999,7 +3143,7 @@ function EnquiryDrawer({
                   {m.direction === "out" && <ReplyVia via={m.via} />}
                   <span>· {new Date(m.created_at).toLocaleString("en-GB")}</span>
                 </div>
-                <div className="whitespace-pre-wrap text-cream/85">{m.body}</div>
+                <MessageBody body={m.body} />
               </div>
             ))}
             {messages.length === 0 && (
