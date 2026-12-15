@@ -105,6 +105,7 @@ import {
   type LeadBucket,
   type EnquiryType,
   ENQUIRY_TYPE_LABEL,
+  CARD_CATEGORIES,
 } from "@/lib/db/enquiries";
 import {
   setBarReservationStatus,
@@ -315,7 +316,11 @@ function CardTagPicker({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
   const cur = value || "other";
-  const isSet = cur !== "other";
+  const isSet = !!value && value !== "other";
+  // Current label — a card category if it is one, else the legacy type label.
+  const curLabel =
+    CARD_CATEGORIES.find((c) => c.value === cur)?.label ??
+    ENQUIRY_TYPE_LABEL[cur as EnquiryType];
   return (
     <div ref={ref} className="relative inline-block">
       <button
@@ -324,14 +329,14 @@ function CardTagPicker({
           ev.stopPropagation();
           setOpen((v) => !v);
         }}
-        title="Tap to change the tag"
+        title="Tap to change the category"
         className={`rounded border px-1.5 py-0.5 font-bold transition ${
           isSet
             ? "border-cream/25 text-cream/75 hover:border-plonkTeal/60 hover:text-plonkTeal"
             : "border-dashed border-cream/20 text-cream/35 hover:border-plonkTeal/50 hover:text-plonkTeal/80"
         }`}
       >
-        {isSet ? ENQUIRY_TYPE_LABEL[cur as EnquiryType] : "+ Tag"}
+        {isSet ? curLabel : "+ Tag"}
         <span className="ml-0.5 opacity-50">▾</span>
       </button>
       {open && (
@@ -339,23 +344,23 @@ function CardTagPicker({
           onClick={(ev) => ev.stopPropagation()}
           className="absolute left-0 top-full z-50 mt-1 flex max-h-72 w-44 flex-col overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl"
         >
-          {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[]).map((ty) => (
+          {CARD_CATEGORIES.map((c) => (
             <button
-              key={ty}
+              key={c.value}
               type="button"
               onClick={(ev) => {
                 ev.stopPropagation();
-                if (ty !== cur) onPick(ty);
+                if (c.value !== cur) onPick(c.value);
                 setOpen(false);
               }}
               className={`flex items-center justify-between whitespace-nowrap rounded px-2.5 py-1.5 text-left text-[11px] font-bold uppercase tracking-wider transition ${
-                ty === cur
+                c.value === cur
                   ? "bg-plonkTeal/15 text-plonkTeal"
                   : "text-cream/70 hover:bg-cream/10 hover:text-cream"
               }`}
             >
-              {ENQUIRY_TYPE_LABEL[ty]}
-              {ty === cur && <span className="text-plonkTeal">✓</span>}
+              {c.label}
+              {c.value === cur && <span className="text-plonkTeal">✓</span>}
             </button>
           ))}
         </div>
@@ -615,7 +620,36 @@ export default function EnquiriesClient() {
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ ...EMPTY });
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenIdRaw] = useState<string | null>(null);
+  // Which enquiries have been opened, and when (epoch ms). Persisted locally so
+  // "unopened" survives refreshes. An enquiry counts as unopened if it's never
+  // been opened, or a newer customer reply has landed since it last was — so a
+  // green letter nags you to deal with it in the Saved / Follow-up piles.
+  const [openedMap, setOpenedMap] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("ndb_crm_opened_v1");
+      if (raw) setOpenedMap(JSON.parse(raw));
+    } catch {}
+  }, []);
+  const markOpened = useCallback((id: string) => {
+    setOpenedMap((prev) => {
+      const next = { ...prev, [id]: Date.now() };
+      try {
+        window.localStorage.setItem("ndb_crm_opened_v1", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+  // Opening the drawer marks it read.
+  const setOpenId = useCallback(
+    (id: string | null) => {
+      if (id) markOpened(id);
+      setOpenIdRaw(id);
+    },
+    [markOpened],
+  );
   const [bucket, setBucket] = useState<LeadBucket>("venue");
   const [typeFilter, setTypeFilter] = useState<EnquiryType | "all">("all");
   // Genre filter. The genre the brain assigns is only a SUGGESTION ("could
@@ -1358,6 +1392,15 @@ export default function EnquiriesClient() {
                   const followupDue =
                     !!e.followup_at &&
                     new Date(e.followup_at).getTime() <= nowMs;
+                  // "Needs opening" nag for the later piles (Saved / Follow-up):
+                  // never opened, or a newer reply has landed since we last did.
+                  const lastSeen = openedMap[e.id];
+                  const lastIn = activity[e.id]?.lastIn;
+                  const unopened =
+                    !lastSeen ||
+                    (!!lastIn && new Date(lastIn).getTime() > lastSeen);
+                  const showUnopened =
+                    unopened && (shelf === "saved" || shelf === "followup");
                   return (
                     <div
                       key={e.id}
@@ -1376,8 +1419,18 @@ export default function EnquiriesClient() {
                     >
                       <div className="flex items-start justify-between gap-1.5">
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold text-cream">
-                            {e.contact_name || e.event_type || "Untitled enquiry"}
+                          <div className="flex items-center gap-1.5 text-sm font-bold text-cream">
+                            {showUnopened && (
+                              <span
+                                title="Not opened yet — needs dealing with"
+                                className="shrink-0 text-teal-400"
+                              >
+                                <MailIcon />
+                              </span>
+                            )}
+                            <span className="truncate">
+                              {e.contact_name || e.event_type || "Untitled enquiry"}
+                            </span>
                           </div>
                           {e.event_type && e.contact_name && (
                             <div className="truncate text-[11px] text-cream/60">

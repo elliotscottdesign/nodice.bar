@@ -33,7 +33,11 @@ export type LeadBucket = "venue" | "wacky_works";
 // A single "what is it" tag for filtering the board.
 export type EnquiryType =
   | "party" | "pool" | "golf" | "ping_pong" | "table" | "private_hire"
-  | "corporate" | "kids" | "dj" | "tournament" | "fundraiser" | "other";
+  | "corporate" | "kids" | "dj" | "tournament" | "fundraiser" | "other"
+  // The founder's simplified card categories (the only ones shown in the
+  // tap-to-tag menu). The granular ones above stay valid for legacy data and
+  // the auto-tagger, but new filing uses this short list.
+  | "enquiries" | "partnerships" | "operations";
 
 export const ENQUIRY_TYPE_LABEL: Record<EnquiryType, string> = {
   party: "Party",
@@ -48,7 +52,21 @@ export const ENQUIRY_TYPE_LABEL: Record<EnquiryType, string> = {
   tournament: "Tournament",
   fundraiser: "Fundraiser",
   other: "Other",
+  enquiries: "Enquiry",
+  partnerships: "Partnership",
+  operations: "Operations",
 };
+
+// The short, fixed category list shown in the card's tap-to-tag menu — the
+// founder's taxonomy. Everything booking-related folds into "Enquiries".
+export const CARD_CATEGORIES: { value: EnquiryType; label: string }[] = [
+  { value: "enquiries", label: "Enquiries" },
+  { value: "dj", label: "DJs" },
+  { value: "partnerships", label: "Partnerships" },
+  { value: "operations", label: "Operations" },
+  { value: "tournament", label: "Tournaments" },
+  { value: "other", label: "Other" },
+];
 
 // Activity-first auto-tag. Mirrors classifyType() in the email-enquiry fn.
 export function classifyEnquiryType(text: string): EnquiryType {
