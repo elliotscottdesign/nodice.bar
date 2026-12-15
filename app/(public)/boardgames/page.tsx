@@ -158,7 +158,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   const [showGenres, setShowGenres] = useState(false);
   const [popup, setPopup] = useState<BoardGame | null>(null);
   // Spinner reel is the main/default view; the grid is a clickable alternative.
-  const [view, setView] = useState<"list" | "spinner">("spinner");
+  const [view, setView] = useState<"list" | "spinner">("list");
 
   // The spinner's order: grouped by difficulty (easy→hard), then shortest game
   // first within each — so the reel's colour sweeps as it spins through.
@@ -772,7 +772,7 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
 
   return (
     <section id="rules-helper" className="scroll-mt-24 px-6 pb-8 pt-12">
-      <div className="mx-auto max-w-2xl rounded-2xl border border-cream/15 bg-white/5 p-6 sm:p-8">
+      <div className="mx-auto max-w-5xl rounded-2xl border border-cream/15 bg-white/5 p-6 sm:p-8">
         <h2 className="font-display text-2xl text-cream sm:text-3xl">
           Don't know the rules?
         </h2>
