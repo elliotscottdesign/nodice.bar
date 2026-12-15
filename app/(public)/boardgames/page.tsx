@@ -303,12 +303,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
 
         {/* The scatter plane (map view only) */}
         {view === "spinner" ? (
-          <GamesSpinner
-            games={spinnerGames}
-            selected={selected}
-            onSettle={setSelected}
-            onAsk={onAsk}
-          />
+          <GamesSpinner games={spinnerGames} onAsk={onAsk} />
         ) : (
           /* Colour-coded grid (matches the spinner's tints) */
           <div className="mt-2 space-y-8">
@@ -378,12 +373,16 @@ function GameDetail({
   onAsk,
   autoScroll = true,
   hideClose = false,
+  titleFont,
+  titleColor,
 }: {
   game: BoardGame;
   onClose: () => void;
   onAsk: () => void;
   autoScroll?: boolean;
   hideClose?: boolean;
+  titleFont?: string;
+  titleColor?: string;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -401,7 +400,16 @@ function GameDetail({
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="font-display text-2xl leading-tight text-cream">{game.name}</h3>
+          <h3
+            className="font-display text-2xl uppercase leading-tight text-cream"
+            style={{
+              fontFamily: titleFont,
+              color: titleColor,
+              letterSpacing: titleFont ? "0.01em" : undefined,
+            }}
+          >
+            {game.name}
+          </h3>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             <span
               className="rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-forest"
@@ -488,19 +496,15 @@ function GameDetail({
 // ---------- The spinner reel (vertical) ----------
 function GamesSpinner({
   games,
-  selected,
-  onSettle,
   onAsk,
 }: {
   games: BoardGame[];
-  selected: BoardGame | null;
-  onSettle: (g: BoardGame) => void;
   onAsk: (name: string) => void;
 }) {
   const reelRef = useRef<HTMLDivElement | null>(null);
-  const settleRef = useRef<number | undefined>(undefined);
   const [activeIdx, setActiveIdx] = useState(0);
   const [reelW, setReelW] = useState(0);
+  const [popup, setPopup] = useState<BoardGame | null>(null);
   const ROW = 100;
   const H = 520;
   const pad = (H - ROW) / 2;
@@ -548,13 +552,10 @@ function GamesSpinner({
     return last.col;
   }
 
-  // On mount and whenever the filtered/sorted list changes: snap to the top and
-  // settle on the first game so the side panel is never empty.
+  // On mount and whenever the filtered/sorted list changes: snap to the top.
   useEffect(() => {
     setActiveIdx(0);
     if (reelRef.current) reelRef.current.scrollTop = 0;
-    if (games[0]) onSettle(games[0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [games]);
 
   function onScroll() {
@@ -562,16 +563,22 @@ function GamesSpinner({
     if (!el) return;
     const idx = Math.max(0, Math.min(games.length - 1, Math.round(el.scrollTop / ROW)));
     setActiveIdx(idx);
-    window.clearTimeout(settleRef.current);
-    settleRef.current = window.setTimeout(() => {
-      if (games[idx]) onSettle(games[idx]);
-    }, 130);
   }
 
+  // Close the popup on Escape.
+  useEffect(() => {
+    if (!popup) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPopup(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [popup]);
+
   return (
-    <div className="mt-2 flex flex-col gap-5 md:flex-row md:items-start">
-      {/* the reel */}
-      <div className="md:w-[45%]">
+    <div className="mt-2">
+      {/* the reel (full width; tapping a game pops its info up in front) */}
+      <div className="mx-auto max-w-2xl">
         <div className="relative overflow-hidden rounded-2xl border border-cream/10 bg-black/60">
           {/* rest-slot band at the centre */}
           <div
@@ -607,7 +614,10 @@ function GamesSpinner({
                 <button
                   key={gm.id}
                   type="button"
-                  onClick={() => reelRef.current?.scrollTo({ top: i * ROW, behavior: "smooth" })}
+                  onClick={() => {
+                    reelRef.current?.scrollTo({ top: i * ROW, behavior: "smooth" });
+                    setPopup(gm);
+                  }}
                   className="flex w-full snap-center items-center gap-3 px-5 uppercase transition-all duration-150"
                   style={{
                     height: ROW,
@@ -656,26 +666,37 @@ function GamesSpinner({
           </div>
         </div>
         <p className="mt-2 text-center text-xs font-semibold uppercase tracking-wider text-cream/40">
-          Spin the reel · tap a row to centre it
+          Spin the reel · tap a game for its rules
         </p>
       </div>
 
-      {/* side info — the game the reel is resting on */}
-      <div className="md:flex-1">
-        {selected ? (
-          <GameDetail
-            game={selected}
-            onClose={() => {}}
-            onAsk={() => onAsk(selected.name)}
-            autoScroll={false}
-            hideClose
+      {/* popup — the tapped game's info, in front of the reel */}
+      {popup && (
+        <div
+          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto p-4 py-12 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+            onClick={() => setPopup(null)}
           />
-        ) : (
-          <div className="rounded-2xl border border-cream/10 bg-white/[0.02] p-6 text-sm text-cream/40">
-            Spin the reel to a game to see its details.
+          <div className="relative z-10 w-full max-w-lg">
+            <GameDetail
+              game={popup}
+              onClose={() => setPopup(null)}
+              onAsk={() => {
+                const n = popup.name;
+                setPopup(null);
+                onAsk(n);
+              }}
+              autoScroll={false}
+              titleFont={fontForGame(popup.id).family}
+              titleColor={DIFFICULTY_COLOR[popup.difficulty]}
+            />
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
