@@ -50,13 +50,29 @@ function fontForGame(id: string): { family: string; scale: number } {
   return SPINNER_FONTS[h % SPINNER_FONTS.length];
 }
 
-// Opaque deep tints for the spinner's resting row — the difficulty colour reads
-// as a dark surface + bright left edge + coloured name, not a loud block fill.
+// Opaque deep tints for the difficulty segmented control's active segment.
 const DIFF_TINT: Record<Difficulty, string> = {
   easy: "#0f302c", // deep teal
   medium: "#322c12", // deep gold
   hard: "#341c13", // deep rust-red
 };
+
+// --- tiny colour helpers for the spinner's blended gradient fills ---
+type RGB = [number, number, number];
+function hexToRgb(h: string): RGB {
+  const n = parseInt(h.replace("#", ""), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function mixRgb(a: RGB, b: RGB, t: number): RGB {
+  const u = t < 0 ? 0 : t > 1 ? 1 : t;
+  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+}
+function rgbCss(c: RGB): string {
+  return `rgb(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])})`;
+}
+const NEAR_BLACK: RGB = [11, 11, 12];
+const WHITE: RGB = [255, 255, 255];
+const BLACK: RGB = [0, 0, 0];
 
 export default function BoardGamesPage() {
   const eyebrow = useContent("boardgames.eyebrow", "Pull up a chair");
@@ -665,6 +681,36 @@ function GamesSpinner({
   const H = 520;
   const pad = (H - ROW) / 2;
 
+  // Colour anchors = the centre index of each difficulty block in the sorted
+  // list. hueAt() lerps between them so the reel's colour BLENDS smoothly from
+  // teal (easy) → gold (medium) → rust (hard), and a game sitting near a
+  // boundary picks up a colour between the two ability levels.
+  const anchors = useMemo(() => {
+    const byDiff: Partial<Record<Difficulty, number[]>> = {};
+    games.forEach((g, i) => {
+      (byDiff[g.difficulty] ||= []).push(i);
+    });
+    return DIFFICULTY_ORDER.filter((d) => byDiff[d]?.length).map((d) => {
+      const arr = byDiff[d]!;
+      return {
+        idx: arr.reduce((a, b) => a + b, 0) / arr.length,
+        col: hexToRgb(DIFFICULTY_COLOR[d]),
+      };
+    });
+  }, [games]);
+  function hueAt(i: number): RGB {
+    if (anchors.length === 0) return hexToRgb(DIFFICULTY_COLOR.easy);
+    if (i <= anchors[0].idx) return anchors[0].col;
+    const last = anchors[anchors.length - 1];
+    if (i >= last.idx) return last.col;
+    for (let k = 0; k < anchors.length - 1; k++) {
+      const a = anchors[k];
+      const b = anchors[k + 1];
+      if (i >= a.idx && i <= b.idx) return mixRgb(a.col, b.col, (i - a.idx) / (b.idx - a.idx));
+    }
+    return last.col;
+  }
+
   // On mount and whenever the filtered/sorted list changes: snap to the top and
   // settle on the first game so the side panel is never empty.
   useEffect(() => {
@@ -692,7 +738,7 @@ function GamesSpinner({
         <div className="relative overflow-hidden rounded-2xl border border-cream/10 bg-black/60">
           {/* rest-slot band at the centre */}
           <div
-            className="pointer-events-none absolute inset-x-0 top-1/2 z-20 -translate-y-1/2 border-y border-white/15"
+            className="pointer-events-none absolute inset-x-0 top-1/2 z-20 -translate-y-1/2 border-y border-white/10"
             style={{ height: ROW }}
           />
           {/* top & bottom fades */}
@@ -708,40 +754,47 @@ function GamesSpinner({
             {games.map((gm, i) => {
               const isAct = i === activeIdx;
               const dist = Math.abs(i - activeIdx);
-              const col = DIFFICULTY_COLOR[gm.difficulty];
               const f = fontForGame(gm.id);
+              // Blended difficulty colour for this row, then an opaque deep fill
+              // that fades toward black with distance from the centre — both edges.
+              const hue = hueAt(i);
+              const hueCss = rgbCss(hue);
+              const tint = mixRgb(hue, BLACK, 0.82);
+              const fade = Math.min(dist * 0.3, 0.9);
+              const fillCss = rgbCss(mixRgb(tint, NEAR_BLACK, fade));
+              const nameCol = isAct
+                ? hueCss
+                : rgbCss(mixRgb(WHITE, NEAR_BLACK, Math.min(0.12 + dist * 0.22, 0.72)));
+              const statCol = rgbCss(mixRgb(WHITE, NEAR_BLACK, Math.min(0.4 + dist * 0.16, 0.78)));
               return (
                 <button
                   key={gm.id}
                   type="button"
                   onClick={() => reelRef.current?.scrollTo({ top: i * ROW, behavior: "smooth" })}
-                  className="flex w-full snap-center items-center gap-3 pr-4 uppercase transition-all duration-150"
+                  className="flex w-full snap-center items-center gap-3 px-5 uppercase transition-all duration-150"
                   style={{
                     height: ROW,
-                    opacity: dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.32 : 0.14,
-                    background: isAct ? DIFF_TINT[gm.difficulty] : "transparent",
-                    color: "#ffffff",
-                    borderLeft: `4px solid ${isAct ? col : "transparent"}`,
-                    paddingLeft: isAct ? 12 : 16,
-                    transform: `scale(${isAct ? 1 : 0.9})`,
+                    background: fillCss,
+                    transform: `scale(${isAct ? 1 : 0.94})`,
                   }}
                 >
-                  <span className="w-16 shrink-0 text-left font-body text-[13px] font-semibold tracking-wide text-white/70">
-                    {gm.players}
-                  </span>
                   <span
                     className="flex-1 truncate text-center"
                     style={{
                       fontFamily: f.family,
                       fontSize: `${(isAct ? 38 : 26) * f.scale}px`,
                       lineHeight: 1,
-                      color: isAct ? col : "#ffffff",
+                      color: nameCol,
                     }}
                   >
                     {gm.name}
                   </span>
-                  <span className="w-20 shrink-0 text-right font-body text-[13px] font-semibold tracking-wide text-white/70">
-                    {gm.time}
+                  <span
+                    className="w-28 shrink-0 whitespace-nowrap text-right font-body leading-tight tracking-wide"
+                    style={{ color: statCol }}
+                  >
+                    <span className="block text-[15px] font-bold">{gm.players} players</span>
+                    <span className="block text-[13px] font-semibold opacity-80">{gm.time}</span>
                   </span>
                 </button>
               );
