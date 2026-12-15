@@ -75,6 +75,35 @@ const NEAR_BLACK: RGB = [11, 11, 12];
 const WHITE: RGB = [255, 255, 255];
 const BLACK: RGB = [0, 0, 0];
 
+// Given games sorted by difficulty→length, return a function index→colour that
+// BLENDS between difficulty-colour anchors (each block's centre index), so a
+// list reads as one teal→gold→rust gradient. Shared by the spinner + the grid.
+function makeHueAt(games: BoardGame[]): (i: number) => RGB {
+  const byDiff: Partial<Record<Difficulty, number[]>> = {};
+  games.forEach((g, i) => {
+    (byDiff[g.difficulty] ||= []).push(i);
+  });
+  const anchors = DIFFICULTY_ORDER.filter((d) => byDiff[d]?.length).map((d) => {
+    const arr = byDiff[d]!;
+    return {
+      idx: arr.reduce((a, b) => a + b, 0) / arr.length,
+      col: hexToRgb(DIFFICULTY_COLOR[d]),
+    };
+  });
+  return (i: number): RGB => {
+    if (anchors.length === 0) return hexToRgb(DIFFICULTY_COLOR.easy);
+    if (i <= anchors[0].idx) return anchors[0].col;
+    const last = anchors[anchors.length - 1];
+    if (i >= last.idx) return last.col;
+    for (let k = 0; k < anchors.length - 1; k++) {
+      const a = anchors[k];
+      const b = anchors[k + 1];
+      if (i >= a.idx && i <= b.idx) return mixRgb(a.col, b.col, (i - a.idx) / (b.idx - a.idx));
+    }
+    return last.col;
+  };
+}
+
 export default function BoardGamesPage() {
   const eyebrow = useContent("boardgames.eyebrow", "Pull up a chair");
   const title = useContent("boardgames.title", "Board Games");
@@ -127,7 +156,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   const [diff, setDiff] = useState<Difficulty | "all">("all");
   const [genresOff, setGenresOff] = useState<Set<Genre>>(new Set());
   const [showGenres, setShowGenres] = useState(false);
-  const [selected, setSelected] = useState<BoardGame | null>(null);
+  const [popup, setPopup] = useState<BoardGame | null>(null);
   // Spinner reel is the main/default view; the grid is a clickable alternative.
   const [view, setView] = useState<"list" | "spinner">("spinner");
 
@@ -146,6 +175,9 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
         }),
     [diff, genresOff],
   );
+
+  // Same blend the spinner uses, so the grid reads as one teal→gold→rust array.
+  const gridHueAt = useMemo(() => makeHueAt(spinnerGames), [spinnerGames]);
 
   // Difficulty segmented-control options; the active segment fills with the same
   // opaque difficulty tint as the spinner's resting row (no coloured dots).
@@ -181,18 +213,25 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
 
   // Keep the selection valid when filters change.
   useEffect(() => {
-    if (selected && !isActive(selected)) setSelected(null);
+    if (popup && !isActive(popup)) setPopup(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [diff, genresOff]);
+
+  // Close the popup on Escape.
+  useEffect(() => {
+    if (!popup) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPopup(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [popup]);
 
   return (
     <section className="px-5 pb-20 pt-2 sm:px-6">
       <div className="mx-auto max-w-5xl">
         <div className="mb-4">
-          <h2
-            className="font-display text-2xl uppercase tracking-wider sm:text-3xl"
-            style={{ color: YELLOW }}
-          >
+          <h2 className="font-display text-2xl uppercase tracking-wider text-cream sm:text-3xl">
             All our games
           </h2>
         </div>
@@ -301,68 +340,77 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
           Showing {activeCount} of {BOARD_GAMES.length} · tap a game for the rules
         </p>
 
-        {/* The scatter plane (map view only) */}
         {view === "spinner" ? (
-          <GamesSpinner games={spinnerGames} onAsk={onAsk} />
+          <GamesSpinner games={spinnerGames} onOpen={setPopup} />
         ) : (
-          /* Colour-coded grid (matches the spinner's tints) */
-          <div className="mt-2 space-y-8">
-            {DIFFICULTY_ORDER.filter((d) => diff === "all" || diff === d).map((d) => {
-              const games = gamesByDifficulty(d).filter((gm) => !genresOff.has(gm.genre));
-              if (games.length === 0) return null;
+          /* One continuous colour-fading array — same blend as the spinner,
+             no difficulty section breaks. Tapping a card opens the popup too. */
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {spinnerGames.map((gm, i) => {
+              const hue = gridHueAt(i);
+              const hueCss = rgbCss(hue);
+              const isSel = popup?.id === gm.id;
               return (
-                <div key={d}>
-                  <h3
-                    className="mb-3 flex items-center gap-2 font-display text-xl uppercase tracking-wider"
-                    style={{ color: DIFFICULTY_COLOR[d] }}
+                <button
+                  key={gm.id}
+                  type="button"
+                  onClick={() => setPopup(gm)}
+                  className="rounded-xl border p-3 text-left transition hover:brightness-125"
+                  style={{
+                    background: rgbCss(mixRgb(hue, BLACK, 0.82)),
+                    borderColor: isSel ? hueCss : "rgba(245,240,230,0.06)",
+                  }}
+                >
+                  <div
+                    className="text-base uppercase leading-[0.95] tracking-tight"
+                    style={{ color: hueCss, fontFamily: fontForGame(gm.id).family }}
                   >
-                    {DIFFICULTY_LABEL[d]}
-                    <span className="text-sm font-semibold text-cream/40">· {games.length}</span>
-                  </h3>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                    {games.map((gm) => {
-                      const isSel = selected?.id === gm.id;
-                      return (
-                        <button
-                          key={gm.id}
-                          type="button"
-                          onClick={() => setSelected(gm)}
-                          className="rounded-xl border p-3 text-left transition hover:brightness-125"
-                          style={{
-                            background: DIFF_TINT[d],
-                            borderColor: isSel
-                              ? DIFFICULTY_COLOR[d]
-                              : "rgba(245,240,230,0.08)",
-                          }}
-                        >
-                          <div
-                            className="font-display text-base uppercase leading-tight tracking-tight"
-                            style={{ color: DIFFICULTY_COLOR[d] }}
-                          >
-                            {gm.name}
-                          </div>
-                          <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-cream/55">
-                            {gm.players} players · {gm.time}
-                          </div>
-                        </button>
-                      );
-                    })}
+                    {gm.name}
                   </div>
-                </div>
+                  <div className="mt-1.5 text-[11px] font-semibold uppercase tracking-wide text-cream/55">
+                    {gm.players} players · {gm.time}
+                  </div>
+                </button>
               );
             })}
+            {spinnerGames.length === 0 && (
+              <p className="col-span-full py-8 text-center text-sm text-cream/40">
+                No games match those filters.
+              </p>
+            )}
           </div>
         )}
-
-        {/* selected-game detail (spinner shows its own side panel) */}
-        {view !== "spinner" && selected && (
-          <GameDetail
-            game={selected}
-            onClose={() => setSelected(null)}
-            onAsk={() => onAsk(selected.name)}
-          />
-        )}
       </div>
+
+      {/* Shared popup — the tapped game's info, in front of the page (both views).
+          Title uses that game's spinner font + difficulty colour; ✕ / click-away
+          / Escape to close. */}
+      {popup && (
+        <div
+          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto p-4 py-12 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+            onClick={() => setPopup(null)}
+          />
+          <div className="relative z-10 w-full max-w-lg">
+            <GameDetail
+              game={popup}
+              onClose={() => setPopup(null)}
+              onAsk={() => {
+                const n = popup.name;
+                setPopup(null);
+                onAsk(n);
+              }}
+              autoScroll={false}
+              titleFont={fontForGame(popup.id).family}
+              titleColor={DIFFICULTY_COLOR[popup.difficulty]}
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -496,15 +544,14 @@ function GameDetail({
 // ---------- The spinner reel (vertical) ----------
 function GamesSpinner({
   games,
-  onAsk,
+  onOpen,
 }: {
   games: BoardGame[];
-  onAsk: (name: string) => void;
+  onOpen: (g: BoardGame) => void;
 }) {
   const reelRef = useRef<HTMLDivElement | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const [reelW, setReelW] = useState(0);
-  const [popup, setPopup] = useState<BoardGame | null>(null);
   const ROW = 100;
   const H = 520;
   const pad = (H - ROW) / 2;
@@ -522,35 +569,8 @@ function GamesSpinner({
     return () => ro.disconnect();
   }, []);
 
-  // Colour anchors = the centre index of each difficulty block in the sorted
-  // list. hueAt() lerps between them so the reel's colour BLENDS smoothly from
-  // teal (easy) → gold (medium) → rust (hard), and a game sitting near a
-  // boundary picks up a colour between the two ability levels.
-  const anchors = useMemo(() => {
-    const byDiff: Partial<Record<Difficulty, number[]>> = {};
-    games.forEach((g, i) => {
-      (byDiff[g.difficulty] ||= []).push(i);
-    });
-    return DIFFICULTY_ORDER.filter((d) => byDiff[d]?.length).map((d) => {
-      const arr = byDiff[d]!;
-      return {
-        idx: arr.reduce((a, b) => a + b, 0) / arr.length,
-        col: hexToRgb(DIFFICULTY_COLOR[d]),
-      };
-    });
-  }, [games]);
-  function hueAt(i: number): RGB {
-    if (anchors.length === 0) return hexToRgb(DIFFICULTY_COLOR.easy);
-    if (i <= anchors[0].idx) return anchors[0].col;
-    const last = anchors[anchors.length - 1];
-    if (i >= last.idx) return last.col;
-    for (let k = 0; k < anchors.length - 1; k++) {
-      const a = anchors[k];
-      const b = anchors[k + 1];
-      if (i >= a.idx && i <= b.idx) return mixRgb(a.col, b.col, (i - a.idx) / (b.idx - a.idx));
-    }
-    return last.col;
-  }
+  // Reel colour blends teal→gold→rust across the sorted list (see makeHueAt).
+  const hueAt = useMemo(() => makeHueAt(games), [games]);
 
   // On mount and whenever the filtered/sorted list changes: snap to the top.
   useEffect(() => {
@@ -564,16 +584,6 @@ function GamesSpinner({
     const idx = Math.max(0, Math.min(games.length - 1, Math.round(el.scrollTop / ROW)));
     setActiveIdx(idx);
   }
-
-  // Close the popup on Escape.
-  useEffect(() => {
-    if (!popup) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPopup(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [popup]);
 
   return (
     <div className="mt-2">
@@ -616,7 +626,7 @@ function GamesSpinner({
                   type="button"
                   onClick={() => {
                     reelRef.current?.scrollTo({ top: i * ROW, behavior: "smooth" });
-                    setPopup(gm);
+                    onOpen(gm);
                   }}
                   className="flex w-full snap-center items-center gap-3 px-5 uppercase transition-all duration-150"
                   style={{
@@ -669,34 +679,6 @@ function GamesSpinner({
           Spin the reel · tap a game for its rules
         </p>
       </div>
-
-      {/* popup — the tapped game's info, in front of the reel */}
-      {popup && (
-        <div
-          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto p-4 py-12 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
-            onClick={() => setPopup(null)}
-          />
-          <div className="relative z-10 w-full max-w-lg">
-            <GameDetail
-              game={popup}
-              onClose={() => setPopup(null)}
-              onAsk={() => {
-                const n = popup.name;
-                setPopup(null);
-                onAsk(n);
-              }}
-              autoScroll={false}
-              titleFont={fontForGame(popup.id).family}
-              titleColor={DIFFICULTY_COLOR[popup.difficulty]}
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
