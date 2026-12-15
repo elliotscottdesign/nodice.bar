@@ -2133,7 +2133,7 @@ function ComposeModal({
               {messages.length === 0 && (
                 <p className="text-[11px] text-cream/30">No messages yet.</p>
               )}
-              {messages.map((m) => (
+              {[...messages].reverse().map((m) => (
                 <div
                   key={m.id}
                   className="rounded-lg border border-cream/10 bg-ink/50 p-2 text-[11px]"
@@ -3086,7 +3086,7 @@ function EnquiryDrawer({
             </button>
           )}
           <div className="space-y-2">
-            {(showEarlier ? messages : messages.slice(-1)).map((m) => (
+            {(showEarlier ? [...messages].reverse() : messages.slice(-1)).map((m) => (
               <div
                 key={m.id}
                 className="rounded-lg border border-cream/10 bg-ink/40 p-2 text-xs"
