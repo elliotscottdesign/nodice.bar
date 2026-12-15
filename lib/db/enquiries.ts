@@ -708,6 +708,60 @@ export async function loadPartyBuilderSections(): Promise<PartySections> {
   return { food, drinks, entertainment };
 }
 
+// ─── Pool-time pricing ──────────────────────────────────────────────
+// Same rate logic the bookings-page "Add pool time" add-on uses (and the
+// pool-checkout / pool-addon Edge Functions), so the CRM's pool booking is
+// priced identically. Windows come from bookable_price_windows (product 'pool').
+export type PoolPriceWindow = {
+  days_of_week: number[];
+  start_time: string;
+  end_time: string;
+  price_per_30min_pence: number;
+  is_default: boolean;
+  priority: number;
+};
+
+export async function loadPoolPriceWindows(): Promise<PoolPriceWindow[]> {
+  const { data } = await supabase()
+    .from("bookable_price_windows")
+    .select(
+      "days_of_week,start_time,end_time,price_per_30min_pence,is_default,priority",
+    )
+    .eq("product_id", "pool");
+  return (data as PoolPriceWindow[]) || [];
+}
+
+export function estimatePoolPence(
+  windows: PoolPriceWindow[],
+  dateIso: string,
+  timeHHMM: string,
+  durationMin: number,
+): number {
+  if (!dateIso || !timeHHMM || !durationMin || durationMin <= 0) return 0;
+  const t2m = (t: string) => {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + (m || 0);
+  };
+  const sorted = [...windows].sort((a, b) => b.priority - a.priority);
+  const dow = new Date(`${dateIso}T00:00:00Z`).getUTCDay();
+  const per30 = (slotMin: number) => {
+    for (const w of sorted) {
+      if (!w.days_of_week.includes(dow)) continue;
+      const ws = t2m(w.start_time);
+      const we = t2m(w.end_time);
+      if (slotMin < ws || slotMin >= we) continue;
+      return w.price_per_30min_pence;
+    }
+    const def = sorted.find((w) => w.is_default);
+    return def ? def.price_per_30min_pence : 600;
+  };
+  const start = t2m(timeHHMM);
+  const blocks = Math.ceil(durationMin / 30);
+  let total = 0;
+  for (let i = 0; i < blocks; i++) total += per30(start + i * 30);
+  return total || Math.ceil(durationMin / 30) * 600;
+}
+
 // The Gmail scanner's last heartbeat (UTC ISO string), or null if it has never
 // pinged (founder hasn't pasted/run the updated scanner yet). Open read path on
 // enquiry-sent-sync — powers the "Last synced" chip on the CRM board.

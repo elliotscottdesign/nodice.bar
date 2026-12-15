@@ -79,6 +79,9 @@ import {
   type PartyOption,
   type PartySections,
   createEnquiryBooking,
+  loadPoolPriceWindows,
+  estimatePoolPence,
+  type PoolPriceWindow,
   type NewBooking,
   sendEnquiryEmail,
   sendEnquiryReply,
@@ -3956,6 +3959,26 @@ function FulfilmentSection({
   );
   const [bAmount, setBAmount] = useState("");
   const [bBusy, setBBusy] = useState(false);
+  // Pool-time pricing — same windows the bookings-page add-on uses, so a pool
+  // booking auto-prices by date/time/duration (office can still override).
+  const [poolWindows, setPoolWindows] = useState<PoolPriceWindow[]>([]);
+  const [bAmountTouched, setBAmountTouched] = useState(false);
+  useEffect(() => {
+    loadPoolPriceWindows()
+      .then(setPoolWindows)
+      .catch(() => {});
+  }, []);
+  const poolEstimatePence =
+    bKind === "pool"
+      ? estimatePoolPence(poolWindows, bDate, bTime, Number(bDuration) || 0)
+      : 0;
+  // When pool is picked, keep the amount auto-filled from the estimate until
+  // the office types their own number.
+  useEffect(() => {
+    if (bKind === "pool" && !bAmountTouched && poolEstimatePence > 0) {
+      setBAmount((poolEstimatePence / 100).toFixed(2));
+    }
+  }, [bKind, bAmountTouched, poolEstimatePence]);
   // Bumped to force the pre-order panel to reload its lock state after the
   // confirmation email locks the order.
   const [preorderRefresh, setPreorderRefresh] = useState(0);
@@ -4202,13 +4225,38 @@ function FulfilmentSection({
                     </span>
                     <input
                       value={bAmount}
-                      onChange={(e) => setBAmount(e.target.value)}
+                      onChange={(e) => {
+                        setBAmountTouched(true);
+                        setBAmount(e.target.value);
+                      }}
                       inputMode="decimal"
-                      placeholder="Amount (opt.)"
+                      placeholder={bKind === "pool" ? "Auto-priced" : "Amount (opt.)"}
                       className="w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35"
                     />
                   </div>
                 </div>
+                {bKind === "pool" && (
+                  <p className="text-[10px] text-cream/45">
+                    🎱 Pool auto-priced from the booking rates
+                    {poolEstimatePence > 0
+                      ? ` — £${(poolEstimatePence / 100).toFixed(2)} for ${bDuration || 0} min`
+                      : " — set date, time & minutes"}
+                    . Edit the amount to override.
+                    {bAmountTouched && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBAmountTouched(false);
+                          if (poolEstimatePence > 0)
+                            setBAmount((poolEstimatePence / 100).toFixed(2));
+                        }}
+                        className="ml-1 font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={createBooking}
