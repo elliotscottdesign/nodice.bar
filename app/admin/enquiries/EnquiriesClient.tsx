@@ -524,6 +524,15 @@ const STATUS_PILL_ACTIVE: Record<EnquiryStatus, string> = {
   lost: "border-red-500 bg-red-500/15 text-red-400",
 };
 
+// Active-segment fill for the segmented stage control (no border — the
+// segments share one outer border with dividers between them).
+const STATUS_SEG_ACTIVE: Record<EnquiryStatus, string> = {
+  new: "bg-sky-500/20 text-sky-300",
+  pencilled: "bg-amber-400/20 text-amber-300",
+  confirmed: "bg-emerald-500/20 text-emerald-400",
+  lost: "bg-red-500/20 text-red-400",
+};
+
 const SOURCES: EnquirySource[] = [
   "bar_staff",
   "party_form",
@@ -2878,17 +2887,18 @@ function EnquiryDrawer({
           </button>
         </div>
 
-        {/* Stage mover */}
-        <div className="mb-4 flex flex-wrap gap-1.5">
+        {/* Stage mover — one segmented control: NEW · PENCILLED · CONFIRMED ·
+            LOST · CHASE (Chase opens the follow-up/pipeline panel below). */}
+        <div className="mb-4 flex w-full overflow-hidden rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
           {STATUS_ORDER.map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => onMove(enquiry.id, st)}
-              className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+              className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
                 enquiry.status === st
-                  ? STATUS_PILL_ACTIVE[st]
-                  : "border-cream/15 text-cream/60 hover:border-cream/40"
+                  ? STATUS_SEG_ACTIVE[st]
+                  : "text-cream/60 hover:bg-cream/5"
               }`}
             >
               {STATUS_LABEL[st]}
@@ -2897,16 +2907,16 @@ function EnquiryDrawer({
           <button
             type="button"
             onClick={() => setChaseOpen((v) => !v)}
-            className={`ml-auto rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+            className={`flex-1 px-2 py-1.5 transition ${
               chaseOpen || enquiry.followup_at
-                ? "border-amber-400/60 bg-amber-400/10 text-amber-300"
-                : "border-cream/15 text-cream/55 hover:border-cream/40"
+                ? "bg-amber-400/20 text-amber-300"
+                : "text-cream/55 hover:bg-cream/5"
             }`}
             title="Follow-up date, pipeline and type"
           >
-            {enquiry.followup_at ? "⚑ Chase · set" : "⚑ Chase"}{" "}
+            ⚑ {enquiry.followup_at ? "Chase ·" : "Chase"}
             <span
-              className={`inline-block transition-transform ${chaseOpen ? "rotate-90" : ""}`}
+              className={`ml-0.5 inline-block transition-transform ${chaseOpen ? "rotate-90" : ""}`}
             >
               ▸
             </span>
