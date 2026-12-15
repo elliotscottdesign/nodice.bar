@@ -4236,6 +4236,13 @@ function FulfilmentSection({
             <dd className="text-cream/85">{SOURCE_LABEL[enquiry.source]}</dd>
           </dl>
 
+          {/* Party-package builder — live planner prices → one combined link.
+              Sits above the booking maker so staff plan the party first, then
+              create the booking (founder, 15 Dec). */}
+          <div className="mb-2">
+            <PartyPackageBuilder enquiry={enquiry} onReload={onReload} />
+          </div>
+
           {/* Add booking — writes a real reservation + (optional) pay link */}
           <div>
             <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-plonkTeal/70">
@@ -4408,10 +4415,6 @@ function FulfilmentSection({
                   </button>
                 </>
               )}
-            </div>
-            {/* Party-package builder — live planner prices → one combined link */}
-            <div className="mb-2">
-              <PartyPackageBuilder enquiry={enquiry} onReload={onReload} />
             </div>
             {enquiry.payment_url ? (
               <div className="space-y-2">
