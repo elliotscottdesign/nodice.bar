@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog, alertDialog } from "@/lib/dialog";
 import { AdminCard } from "@/components/admin/AdminCard";
 import { Hint } from "@/components/admin/InfoMode";
@@ -15,6 +15,10 @@ import {
   clearBarReservationPoster,
   sendBookingInvitation,
   updateBarReservation,
+  setBarReservationBase,
+  FRI_SAT_BASES,
+  BASE_TABLE_LABEL,
+  isBaseNightIso,
   type DbBarReservation,
   type UnifiedReservation,
 } from "@/lib/db/barReservations";
@@ -256,6 +260,53 @@ export default function BarReservationsClient({
       setErr(describe(e, "Failed to load reservations"));
     } finally {
       setLoading(false);
+    }
+  }
+
+  // Fri/Sat "Book a Base": which base each night's bookings sit on, keyed by
+  // date → base number → the booking holding it (cancelled rows excluded).
+  // Drives the taken/free base picker and the double-up warning.
+  const basesByDate = useMemo(() => {
+    const m = new Map<string, Map<number, UnifiedReservation>>();
+    for (const r of rows) {
+      if (r.kind !== "table" || r.base_number == null) continue;
+      if (r.status === "cancelled") continue;
+      let byBase = m.get(r.reservation_date);
+      if (!byBase) {
+        byBase = new Map();
+        m.set(r.reservation_date, byBase);
+      }
+      byBase.set(r.base_number, r);
+    }
+    return m;
+  }, [rows]);
+
+  // Assign (or clear with null) which base a Fri/Sat booking sits on. Warns —
+  // but never blocks — if another live booking already holds that base that
+  // night (staff override; rules are advice, not locks).
+  async function assignBase(r: UnifiedReservation, base: number | null) {
+    if (base != null) {
+      const holder = basesByDate.get(r.reservation_date)?.get(base);
+      if (
+        holder &&
+        holder.id !== r.id &&
+        !(await confirmDialog(
+          `${BASE_TABLE_LABEL[base]} is already held by ${holder.name} that night.\n\nPut ${r.name} on the same base too?`,
+          { title: `Base ${base} is taken`, confirmLabel: "Double up", danger: true },
+        ))
+      )
+        return;
+    }
+    setBusyId(r.id);
+    try {
+      await setBarReservationBase(r.id, base);
+      await reload();
+    } catch (e) {
+      await alertDialog(describe(e, "Couldn't save the base. Please try again."), {
+        title: "Save failed",
+      });
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -992,6 +1043,74 @@ export default function BarReservationsClient({
                   />
                 </div>
               )}
+
+              {/* Fri/Sat "Book a Base" — assign this night booking to one of
+                  the 5 bases so two groups never land on the same pair of
+                  tables. Taken bases show in pink with the holder's name; the
+                  booking's own base is teal. Tap a base to assign, tap it again
+                  to clear. A double-up warns but is allowed (staff override). */}
+              {r.kind === "table" &&
+                r.status !== "cancelled" &&
+                isBaseNightIso(r.reservation_date) && (
+                  <div className="mt-4 rounded-xl border border-cream/10 bg-ink/30 p-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cream/45">
+                        Base · Fri/Sat night
+                      </p>
+                      {r.base_number != null && (
+                        <button
+                          type="button"
+                          disabled={busyId === r.id}
+                          onClick={() => assignBase(r, null)}
+                          className="text-[10px] font-bold uppercase tracking-wider text-cream/40 transition hover:text-cream/70 disabled:opacity-50"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {FRI_SAT_BASES.map((n) => {
+                        const holder = basesByDate
+                          .get(r.reservation_date)
+                          ?.get(n);
+                        const mine = r.base_number === n;
+                        const takenByOther = holder && holder.id !== r.id;
+                        return (
+                          <button
+                            key={n}
+                            type="button"
+                            disabled={busyId === r.id}
+                            onClick={() => assignBase(r, mine ? null : n)}
+                            title={
+                              takenByOther
+                                ? `${BASE_TABLE_LABEL[n]} — ${holder!.name}`
+                                : BASE_TABLE_LABEL[n]
+                            }
+                            className={`flex min-w-[66px] flex-col items-center rounded-lg border px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
+                              mine
+                                ? "border-plonkTeal bg-plonkTeal/20 text-plonkTeal"
+                                : takenByOther
+                                  ? "border-plonkPink/40 bg-plonkPink/10 text-plonkPink/80 hover:bg-plonkPink/20"
+                                  : "border-cream/15 text-cream/70 hover:bg-cream/5"
+                            }`}
+                          >
+                            <span>Base {n}</span>
+                            <span className="text-[9px] font-semibold uppercase tracking-wide opacity-70">
+                              {takenByOther
+                                ? holder!.name.split(" ")[0]
+                                : BASE_TABLE_LABEL[n].replace("Tables ", "T")}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {r.base_number == null && (
+                      <p className="mt-2 text-[11px] text-plonkYellow/80">
+                        Not on a base yet — tap one to assign.
+                      </p>
+                    )}
+                  </div>
+                )}
 
               {/* Secondary action row — Edit + Refund. Shown beneath the
                   contact panel so the primary Confirm/Cancel actions
