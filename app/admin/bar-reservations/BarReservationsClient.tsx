@@ -129,6 +129,21 @@ function formatTime(hhmm: string): string {
   return `${h12}${m === 0 ? "" : `:${String(m).padStart(2, "0")}`}${ampm}`;
 }
 
+// Fri/Sat "Book a Base": 5 bases, each a table pair (Base N = tables 2N-1 & 2N).
+// Stored on bar_reservations.base_numbers (smallint[]); the till reads + writes
+// the SAME column, so an assignment here shows on every till and vice-versa.
+function baseNumsOf(r: UnifiedReservation): number[] {
+  const raw = (r as unknown as { base_numbers?: unknown }).base_numbers;
+  return Array.isArray(raw)
+    ? [...new Set(raw.map((n) => Math.round(Number(n))).filter((n) => n >= 1 && n <= 5))].sort((a, b) => a - b)
+    : [];
+}
+function isBaseNight(iso: string): boolean {
+  const d = new Date(`${iso}T00:00:00Z`).getUTCDay();
+  return d === 5 || d === 6; // Fri or Sat
+}
+const baseTablesLabel = (n: number) => `T${n * 2 - 1}&${n * 2}`;
+
 export default function BarReservationsClient({
   kindFilter = "all",
 }: {
@@ -565,6 +580,40 @@ export default function BarReservationsClient({
     }
   }
 
+  // 🪑 Fri/Sat "Book a Base": set this booking's base(s) and persist to the
+  // shared bar_reservations.base_numbers column. Optimistic; reverts on error.
+  async function setRowBases(r: UnifiedReservation, next: number[]) {
+    const cur = baseNumsOf(r);
+    const value: number[] | null = next.length ? next : null;
+    setBusyId(r.id);
+    setErr("");
+    setRows((rs) =>
+      rs.map((x) => (x.id === r.id ? ({ ...x, base_numbers: value } as UnifiedReservation) : x)),
+    );
+    const { error } = await supabase()
+      .from("bar_reservations")
+      .update({ base_numbers: value })
+      .eq("id", r.id);
+    setBusyId(null);
+    if (error) {
+      setRows((rs) =>
+        rs.map((x) =>
+          x.id === r.id
+            ? ({ ...x, base_numbers: cur.length ? cur : null } as UnifiedReservation)
+            : x,
+        ),
+      );
+      setErr(describe(error, "Couldn't save the base. Try again."));
+    }
+  }
+  function toggleBase(r: UnifiedReservation, n: number) {
+    const cur = baseNumsOf(r);
+    const next = cur.includes(n)
+      ? cur.filter((x) => x !== n)
+      : (cur.length >= 2 ? [...cur.slice(1), n] : [...cur, n]).sort((a, b) => a - b);
+    void setRowBases(r, next);
+  }
+
   async function setStatus(
     row: UnifiedReservation,
     status: DbBarReservation["status"],
@@ -950,6 +999,69 @@ export default function BarReservationsClient({
                   </button>
                 )}
               </div>
+
+              {r.kind === "table" && r.status !== "cancelled" && isBaseNight(r.reservation_date) && (() => {
+                const mine = baseNumsOf(r);
+                const takenElsewhere = new Map<number, string>();
+                for (const o of rows) {
+                  if (o.id === r.id || o.kind !== "table" || o.status === "cancelled") continue;
+                  if (o.reservation_date !== r.reservation_date) continue;
+                  for (const n of baseNumsOf(o)) if (!takenElsewhere.has(n)) takenElsewhere.set(n, o.name);
+                }
+                const clash = mine.filter((n) => takenElsewhere.has(n));
+                return (
+                  <div className="mt-4 border-t border-cream/10 pt-4">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cream/45">
+                      🪑 Base — Fri/Sat · pick 1 or 2
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {[1, 2, 3, 4, 5].map((n) => {
+                        const sel = mine.includes(n);
+                        const taken = takenElsewhere.get(n);
+                        return (
+                          <button
+                            key={n}
+                            disabled={busyId === r.id}
+                            onClick={() => toggleBase(r, n)}
+                            title={taken ? `Also on ${taken}'s booking` : ""}
+                            className={`rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition disabled:opacity-50 ${
+                              sel
+                                ? "bg-plonkYellow text-ink"
+                                : taken
+                                  ? "border border-plonkPink/50 text-plonkPink hover:bg-plonkPink/5"
+                                  : "border border-cream/15 text-cream/75 hover:bg-cream/5"
+                            }`}
+                          >
+                            Base {n} <span className="opacity-60">· {baseTablesLabel(n)}</span>
+                          </button>
+                        );
+                      })}
+                      {mine.length > 0 && (
+                        <button
+                          disabled={busyId === r.id}
+                          onClick={() => void setRowBases(r, [])}
+                          className="rounded-full border border-cream/15 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/55 transition hover:bg-cream/5 disabled:opacity-50"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {mine.length === 0 ? (
+                      <p className="mt-1.5 text-xs text-amber-300">No base assigned yet.</p>
+                    ) : (
+                      <p className="mt-1.5 text-xs text-cream/60">
+                        {mine.length === 1 ? `On Base ${mine[0]}` : `On Bases ${mine.join(" & ")}`} · tables{" "}
+                        {mine.flatMap((n) => [n * 2 - 1, n * 2]).join(", ")}
+                      </p>
+                    )}
+                    {clash.length > 0 && (
+                      <p className="mt-1 text-xs font-semibold text-plonkPink">
+                        ⚠ Base {clash.join(" & ")} also on {clash.map((n) => takenElsewhere.get(n)).join(", ")} — double-booked.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="mt-4 grid gap-3 border-t border-cream/10 pt-4 sm:grid-cols-2">
                 <div>
