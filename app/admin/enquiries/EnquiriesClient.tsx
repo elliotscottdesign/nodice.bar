@@ -2798,9 +2798,12 @@ function EnquiryDrawer({
   const [note, setNote] = useState("");
   const [notes, setNotes] = useState(enquiry.notes);
   const [editNotes, setEditNotes] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
   const [chaseOpen, setChaseOpen] = useState(false);
   const [fulfilOpen, setFulfilOpen] = useState(false);
+  // Which bottom-bar panel is expanded (notes / add-note / invitation maker).
+  const [bottomPanel, setBottomPanel] = useState<
+    "notes" | "note" | "invite" | null
+  >(null);
   const [sending, setSending] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -2846,9 +2849,9 @@ function EnquiryDrawer({
   useEffect(() => {
     setNotes(enquiry.notes);
     setEditNotes(false);
-    setNotesOpen(false);
     setChaseOpen(false);
     setFulfilOpen(false);
+    setBottomPanel(null);
     loadEnquiryMessages(enquiry.id)
       .then(setMessages)
       .catch(() => setMessages([]));
@@ -3043,82 +3046,6 @@ function EnquiryDrawer({
           </>
         )}
 
-        <SectionDivider label="Notes" tone="yellow" />
-
-        <div>
-          {(() => {
-            const bullets = toBullets(notes);
-            const open = notesOpen || editNotes;
-            return (
-              <>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setNotesOpen((v) => !v)}
-                    disabled={editNotes}
-                    className="flex items-center gap-1.5 text-[11px] font-semibold text-cream/55 hover:text-cream/80 disabled:opacity-60"
-                  >
-                    <span
-                      className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}
-                    >
-                      ▸
-                    </span>
-                    {open
-                      ? "Hide notes"
-                      : bullets.length
-                        ? `Show notes (${bullets.length} line${bullets.length === 1 ? "" : "s"})`
-                        : "Show notes"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (editNotes && notes !== enquiry.notes)
-                        onSavedField({ notes });
-                      if (!editNotes) setNotesOpen(true);
-                      setEditNotes((v) => !v);
-                    }}
-                    className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
-                  >
-                    {editNotes ? "Done" : "Edit"}
-                  </button>
-                </div>
-                {!open ? null : editNotes ? (
-                  <>
-                    <textarea
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      onBlur={() => {
-                        if (notes !== enquiry.notes) onSavedField({ notes });
-                      }}
-                      rows={4}
-                      placeholder="One point per line…"
-                      className={inputCls}
-                    />
-                    <Hint>
-                      <p className="mt-1 text-[9px] text-cream/35">
-                        One point per line — they show as bullets.
-                      </p>
-                    </Hint>
-                  </>
-                ) : bullets.length ? (
-                  <ul className="space-y-1">
-                    {bullets.map((b, i) => (
-                      <li key={i} className="flex gap-1.5 text-sm text-cream/85">
-                        <span className="text-plonkTeal/70">•</span>
-                        <span>{b}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-cream/35">
-                    No notes yet — tap Edit to add.
-                  </p>
-                )}
-              </>
-            );
-          })()}
-        </div>
-
         <SectionDivider label="Conversation" tone="pink" />
 
         <div>
@@ -3180,24 +3107,6 @@ function EnquiryDrawer({
                 No email on this enquiry to reply to.
               </p>
             )}
-          </div>
-
-          {/* Internal note — team-only, never emailed */}
-          <div className="mt-2 flex gap-2">
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Add an internal note (team only)…"
-              className={inputCls}
-            />
-            <button
-              type="button"
-              onClick={addNote}
-              disabled={sending}
-              className="shrink-0 rounded-full border border-cream/25 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/70 disabled:opacity-40"
-            >
-              Note
-            </button>
           </div>
         </div>
 
@@ -3261,39 +3170,139 @@ function EnquiryDrawer({
                 <BookingEditSection enquiry={enquiry} onReload={onReload} />
               </div>
             )}
-
-            <PosterSection enquiry={enquiry} onReload={onReload} />
           </>
         )}
 
-        <SectionDivider label="Manage" tone="cream" />
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onSave}
-            className="inline-flex items-center gap-1.5 rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-plonkTeal/60 hover:text-plonkTeal"
-            title="Save for later — keeps the email in Gmail, clears it from the list"
-          >
-            <BookmarkIcon /> Save for later
-          </button>
-          <button
-            type="button"
-            onClick={onArchive}
-            className="inline-flex items-center gap-1.5 rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-red-500/60 hover:text-red-400"
-            title="Archive — hide as not relevant and clear it out of the Gmail inbox"
-          >
-            <ArchiveIcon /> Archive
-          </button>
+        {/* Bottom bar — one segmented control for notes + housekeeping. Notes /
+            + Note / Invite expand a panel below; Save / Archive / Delete act. */}
+        <div className="mt-7 flex w-full overflow-hidden rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
+          {(() => {
+            const n = toBullets(notes).length;
+            const tab = (key: "notes" | "note" | "invite", label: string) => (
+              <button
+                type="button"
+                onClick={() => setBottomPanel((p) => (p === key ? null : key))}
+                className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
+                  bottomPanel === key
+                    ? "bg-cream/10 text-cream"
+                    : "text-cream/55 hover:bg-cream/5"
+                }`}
+              >
+                {label}
+              </button>
+            );
+            return (
+              <>
+                {tab("notes", n ? `Notes · ${n}` : "Notes")}
+                {tab("note", "+ Note")}
+                {tab("invite", "Invite")}
+                <button
+                  type="button"
+                  onClick={onSave}
+                  title="Save for later — keeps the email in Gmail, clears it from the list"
+                  className="flex-1 border-r border-cream/15 px-2 py-1.5 text-cream/55 transition hover:bg-cream/5 hover:text-plonkTeal"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={onArchive}
+                  title="Archive — hide as not relevant and clear it out of the Gmail inbox"
+                  className="flex-1 border-r border-cream/15 px-2 py-1.5 text-cream/55 transition hover:bg-cream/5 hover:text-amber-300"
+                >
+                  Archive
+                </button>
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  title="Delete — remove from the CRM, archive the email out of Gmail"
+                  className="flex-1 px-2 py-1.5 text-red-400/80 transition hover:bg-red-500/10 hover:text-red-400"
+                >
+                  Delete
+                </button>
+              </>
+            );
+          })()}
         </div>
 
-        <button
-          type="button"
-          onClick={onDelete}
-          className="mt-4 text-[11px] font-bold uppercase tracking-wider text-red-400/70 hover:underline"
-        >
-          Delete enquiry
-        </button>
+        {bottomPanel === "notes" && (
+          <div className="mt-2 rounded-lg border border-cream/10 bg-ink/40 p-2.5">
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+                Booking notes
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (editNotes && notes !== enquiry.notes)
+                    onSavedField({ notes });
+                  setEditNotes((v) => !v);
+                }}
+                className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
+              >
+                {editNotes ? "Done" : "Edit"}
+              </button>
+            </div>
+            {editNotes ? (
+              <>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  onBlur={() => {
+                    if (notes !== enquiry.notes) onSavedField({ notes });
+                  }}
+                  rows={4}
+                  placeholder="One point per line…"
+                  className={inputCls}
+                />
+                <p className="mt-1 text-[9px] text-cream/35">
+                  One point per line — they show as bullets.
+                </p>
+              </>
+            ) : toBullets(notes).length ? (
+              <ul className="space-y-1">
+                {toBullets(notes).map((b, i) => (
+                  <li key={i} className="flex gap-1.5 text-sm text-cream/85">
+                    <span className="text-plonkTeal/70">•</span>
+                    <span>{b}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-cream/35">
+                No notes yet — tap Edit to add.
+              </p>
+            )}
+          </div>
+        )}
+
+        {bottomPanel === "note" && (
+          <div className="mt-2 flex gap-2">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addNote();
+              }}
+              placeholder="Add an internal note (team only)…"
+              className={inputCls}
+            />
+            <button
+              type="button"
+              onClick={addNote}
+              disabled={sending}
+              className="shrink-0 rounded-full border border-cream/25 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/70 disabled:opacity-40"
+            >
+              Add
+            </button>
+          </div>
+        )}
+
+        {bottomPanel === "invite" && (
+          <div className="mt-2">
+            <PosterSection enquiry={enquiry} onReload={onReload} defaultOpen />
+          </div>
+        )}
       </div>
 
       {composeOpen && (
@@ -3323,12 +3332,14 @@ function EnquiryDrawer({
 function PosterSection({
   enquiry,
   onReload,
+  defaultOpen,
 }: {
   enquiry: Enquiry;
   onReload: () => Promise<void>;
+  defaultOpen?: boolean;
 }) {
   // Reopen holds the last poster — so if one's already saved, show it.
-  const [open, setOpen] = useState(!!enquiry.poster_url);
+  const [open, setOpen] = useState(defaultOpen ?? !!enquiry.poster_url);
   const recipe = (enquiry.poster_recipe || null) as Record<string, unknown> | null;
   const recStr = (k: string): string => {
     const v = recipe?.[k];
@@ -3357,7 +3368,7 @@ function PosterSection({
     setTitle(recStr("_title") || enquiry.event_type || enquiry.contact_name || "");
     setDate(recStr("_date") || enquiry.requested_date || "");
     setTime(recStr("_time"));
-    setOpen(!!enquiry.poster_url);
+    setOpen(defaultOpen ?? !!enquiry.poster_url);
     setSaved("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enquiry.id]);
