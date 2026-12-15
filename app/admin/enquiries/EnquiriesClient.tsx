@@ -337,7 +337,7 @@ function CardTagPicker({
       {open && (
         <div
           onClick={(ev) => ev.stopPropagation()}
-          className="absolute left-0 top-full z-50 mt-1 grid max-h-64 w-36 grid-cols-2 gap-0.5 overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl"
+          className="absolute left-0 top-full z-50 mt-1 flex max-h-72 w-44 flex-col overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl"
         >
           {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[]).map((ty) => (
             <button
@@ -348,13 +348,14 @@ function CardTagPicker({
                 if (ty !== cur) onPick(ty);
                 setOpen(false);
               }}
-              className={`rounded px-2 py-1 text-left text-[10px] font-bold uppercase tracking-wider transition ${
+              className={`flex items-center justify-between whitespace-nowrap rounded px-2.5 py-1.5 text-left text-[11px] font-bold uppercase tracking-wider transition ${
                 ty === cur
                   ? "bg-plonkTeal/15 text-plonkTeal"
-                  : "text-cream/65 hover:bg-cream/10 hover:text-cream"
+                  : "text-cream/70 hover:bg-cream/10 hover:text-cream"
               }`}
             >
               {ENQUIRY_TYPE_LABEL[ty]}
+              {ty === cur && <span className="text-plonkTeal">✓</span>}
             </button>
           ))}
         </div>
