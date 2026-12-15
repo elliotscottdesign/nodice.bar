@@ -266,6 +266,23 @@ export async function setArrivedCount(
   if (error) throw error;
 }
 
+// Fri/Sat "Book a Base": set / clear a booking's base(s). Pass [] to clear.
+// Writes bar_reservations.base_numbers (smallint[]) — the SAME column the till
+// reads and writes, so an assignment here shows on every till and vice-versa.
+export async function setBarReservationBases(
+  id: string,
+  bases: number[],
+): Promise<void> {
+  const clean = [...new Set(bases.map((n) => Math.round(Number(n))).filter((n) => n >= 1 && n <= 5))]
+    .sort((a, b) => a - b)
+    .slice(0, 2);
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ base_numbers: clean.length ? clean : null })
+    .eq("id", id);
+  if (error) throw error;
+}
+
 // Lock the final headcount at end of night. Idempotent-ish: stamps now() if
 // not already locked.
 export async function lockArrivedCount(id: string): Promise<string> {

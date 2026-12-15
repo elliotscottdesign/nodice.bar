@@ -114,6 +114,7 @@ import {
   setBarReservationStatus,
   loadBarReservationById,
   updateBarReservation,
+  setBarReservationBases,
   type DbBarReservation,
 } from "@/lib/db/barReservations";
 import { lockBookingOrder } from "@/lib/db/bookingOrders";
@@ -4000,6 +4001,20 @@ function FulfilmentSection({
   );
   const [bAmount, setBAmount] = useState("");
   const [bBusy, setBBusy] = useState(false);
+  // Fri/Sat "Book a Base": base(s) to assign on create (1 or 2). Base N = tables
+  // 2N-1 & 2N; written to bar_reservations.base_numbers after the booking is made.
+  const [bBases, setBBases] = useState<number[]>([]);
+  const bIsBaseNight = (() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(bDate)) return false;
+    const d = new Date(`${bDate}T00:00:00Z`).getUTCDay();
+    return d === 5 || d === 6;
+  })();
+  const toggleBBase = (n: number) =>
+    setBBases((prev) =>
+      prev.includes(n)
+        ? prev.filter((x) => x !== n)
+        : (prev.length >= 2 ? [...prev.slice(1), n] : [...prev, n]).sort((a, b) => a - b),
+    );
   // Pool-time pricing — same windows the bookings-page add-on uses, so a pool
   // booking auto-prices by date/time/duration (office can still override).
   const [poolWindows, setPoolWindows] = useState<PoolPriceWindow[]>([]);
@@ -4046,6 +4061,14 @@ function FulfilmentSection({
         party_size: party,
         amount_pence: bAmount ? Math.round(Number(bAmount) * 100) : undefined,
       });
+      // Fri/Sat base(s): stamp them onto the new booking (shared with the till).
+      if (bKind === "table" && bBases.length && r.reservation_id) {
+        try {
+          await setBarReservationBases(r.reservation_id, bBases);
+        } catch {
+          setFErr("Booking made, but the base didn't save — set it on the bookings page.");
+        }
+      }
       setFMsg(
         r.warning
           ? r.warning
@@ -4280,6 +4303,40 @@ function FulfilmentSection({
                     />
                   </div>
                 </div>
+                {bKind === "table" && bIsBaseNight && (
+                  <div className="rounded-md border border-cream/15 bg-ink/40 p-2">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-plonkTeal/70">
+                      🪑 Base — Fri/Sat · pick 1 or 2
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => toggleBBase(n)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+                            bBases.includes(n)
+                              ? "bg-plonkYellow text-ink"
+                              : "border border-cream/15 text-cream/70 hover:bg-cream/5"
+                          }`}
+                        >
+                          Base {n}
+                          <span className="opacity-60">
+                            {" "}
+                            · T{n * 2 - 1}&amp;{n * 2}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[10px] text-cream/45">
+                      {bBases.length === 0
+                        ? "Assign a base for Fri/Sat."
+                        : bBases.length === 1
+                          ? `On Base ${bBases[0]}.`
+                          : `On Bases ${bBases.join(" & ")}.`}
+                    </p>
+                  </div>
+                )}
                 {bKind === "pool" && (
                   <p className="text-[10px] text-cream/45">
                     🔒 Pool fee locked to the standard rate (£6 / 30 min)
