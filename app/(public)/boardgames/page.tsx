@@ -39,11 +39,11 @@ const YELLOW = "#E8C547";
 // cw = approx uppercase glyph width in em, used to shrink long names so they
 // always fit the row (no cut-off) — especially on a phone.
 const SPINNER_FONTS: { family: string; scale: number; cw: number }[] = [
-  { family: "'Bebas Neue', Impact, sans-serif", scale: 1, cw: 0.38 },
-  { family: "'Anton', Impact, sans-serif", scale: 0.92, cw: 0.46 },
-  { family: "'Staatliches', Impact, sans-serif", scale: 1, cw: 0.42 },
-  { family: "'Archivo Black', system-ui, sans-serif", scale: 0.66, cw: 0.66 },
-  { family: "'Bungee', system-ui, sans-serif", scale: 0.6, cw: 0.92 },
+  { family: "'Bebas Neue', Impact, sans-serif", scale: 1, cw: 0.4 },
+  { family: "'Anton', Impact, sans-serif", scale: 0.92, cw: 0.48 },
+  { family: "'Staatliches', Impact, sans-serif", scale: 1, cw: 0.44 },
+  { family: "'Archivo Black', system-ui, sans-serif", scale: 0.66, cw: 0.72 },
+  { family: "'Bungee', system-ui, sans-serif", scale: 0.6, cw: 1.0 },
 ];
 function fontForGame(id: string): { family: string; scale: number; cw: number } {
   let h = 0;
@@ -616,18 +616,24 @@ function GamesSpinner({
                   }}
                 >
                   <span
-                    className="flex-1 truncate text-center"
+                    className="flex-1 text-center"
                     style={{
                       fontFamily: f.family,
+                      // Fit to the measured reel: long names drop the font so they
+                      // sit on one or two lines, never cut off (esp. on a phone).
                       fontSize: `${Math.max(
-                        13,
+                        14,
                         Math.min(
                           (isAct ? 38 : 26) * f.scale,
-                          nameW / Math.max(1, gm.name.length * f.cw),
+                          (nameW * 1.9) / Math.max(1, gm.name.length * f.cw),
                         ),
                       )}px`,
-                      lineHeight: 1,
+                      lineHeight: 0.92,
                       color: nameCol,
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
                     }}
                   >
                     {gm.name}
