@@ -303,9 +303,13 @@ function MessageBody({ body }: { body: string }) {
 function CardTagPicker({
   value,
   onPick,
+  segment,
 }: {
   value: EnquiryType | null | undefined;
   onPick: (ty: EnquiryType) => void;
+  // "segment" renders as a filling part of a segmented control (used in the
+  // open drawer, next to Chase) instead of a small inline pill (the card).
+  segment?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -325,7 +329,10 @@ function CardTagPicker({
     CARD_CATEGORIES.find((c) => c.value === cur)?.label ??
     ENQUIRY_TYPE_LABEL[cur as EnquiryType];
   return (
-    <div ref={ref} className="relative inline-block">
+    <div
+      ref={ref}
+      className={segment ? "relative flex-1" : "relative inline-block"}
+    >
       <button
         type="button"
         onClick={(ev) => {
@@ -333,11 +340,19 @@ function CardTagPicker({
           setOpen((v) => !v);
         }}
         title="Tap to change the category"
-        className={`rounded border px-1.5 py-0.5 font-bold transition ${
-          isSet
-            ? "border-cream/25 text-cream/75 hover:border-plonkTeal/60 hover:text-plonkTeal"
-            : "border-dashed border-cream/20 text-cream/35 hover:border-plonkTeal/50 hover:text-plonkTeal/80"
-        }`}
+        className={
+          segment
+            ? `w-full rounded-r-full px-2 py-1.5 font-bold uppercase tracking-wider transition ${
+                isSet
+                  ? "text-cream/75 hover:bg-cream/5 hover:text-plonkTeal"
+                  : "text-cream/40 hover:bg-cream/5 hover:text-plonkTeal/80"
+              }`
+            : `rounded border px-1.5 py-0.5 font-bold transition ${
+                isSet
+                  ? "border-cream/25 text-cream/75 hover:border-plonkTeal/60 hover:text-plonkTeal"
+                  : "border-dashed border-cream/20 text-cream/35 hover:border-plonkTeal/50 hover:text-plonkTeal/80"
+              }`
+        }
       >
         {isSet ? curLabel : "+ Tag"}
         <span className="ml-0.5 opacity-50">▾</span>
@@ -345,7 +360,9 @@ function CardTagPicker({
       {open && (
         <div
           onClick={(ev) => ev.stopPropagation()}
-          className="absolute left-0 top-full z-50 mt-1 flex max-h-72 w-44 flex-col overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl"
+          className={`absolute top-full z-50 mt-1 flex max-h-72 w-44 flex-col overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl ${
+            segment ? "right-0" : "left-0"
+          }`}
         >
           {CARD_CATEGORIES.map((c) => (
             <button
@@ -2894,14 +2911,17 @@ function EnquiryDrawer({
         </div>
 
         {/* Stage mover — one segmented control: NEW · PENCILLED · CONFIRMED ·
-            LOST · CHASE (Chase opens the follow-up/pipeline panel below). */}
-        <div className="mb-4 flex w-full overflow-hidden rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
-          {STATUS_ORDER.map((st) => (
+            LOST · CHASE · TAG. Chase opens the follow-up panel; Tag re-files the
+            enquiry (same categories as the card). */}
+        <div className="mb-4 flex w-full rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
+          {STATUS_ORDER.map((st, i) => (
             <button
               key={st}
               type="button"
               onClick={() => onMove(enquiry.id, st)}
               className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
+                i === 0 ? "rounded-l-full" : ""
+              } ${
                 enquiry.status === st
                   ? STATUS_SEG_ACTIVE[st]
                   : "text-cream/60 hover:bg-cream/5"
@@ -2913,7 +2933,7 @@ function EnquiryDrawer({
           <button
             type="button"
             onClick={() => setChaseOpen((v) => !v)}
-            className={`flex-1 px-2 py-1.5 transition ${
+            className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
               chaseOpen || enquiry.followup_at
                 ? "bg-amber-400/20 text-amber-300"
                 : "text-cream/55 hover:bg-cream/5"
@@ -2927,6 +2947,11 @@ function EnquiryDrawer({
               ▸
             </span>
           </button>
+          <CardTagPicker
+            value={enquiry.enquiry_type}
+            onPick={(ty) => onSavedField({ enquiry_type: ty })}
+            segment
+          />
         </div>
 
         {chaseOpen && (
