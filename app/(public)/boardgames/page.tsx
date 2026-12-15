@@ -50,6 +50,14 @@ function fontForGame(id: string): { family: string; scale: number } {
   return SPINNER_FONTS[h % SPINNER_FONTS.length];
 }
 
+// Opaque deep tints for the spinner's resting row — the difficulty colour reads
+// as a dark surface + bright left edge + coloured name, not a loud block fill.
+const DIFF_TINT: Record<Difficulty, string> = {
+  easy: "#0f302c", // deep teal
+  medium: "#322c12", // deep gold
+  hard: "#341c13", // deep rust-red
+};
+
 export default function BoardGamesPage() {
   const eyebrow = useContent("boardgames.eyebrow", "Pull up a chair");
   const title = useContent("boardgames.title", "Board Games");
@@ -175,6 +183,7 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
   const [dims, setDims] = useState<Dims>({ w: 0, h: 0 });
   const [diff, setDiff] = useState<Difficulty | "all">("all");
   const [genresOff, setGenresOff] = useState<Set<Genre>>(new Set());
+  const [showGenres, setShowGenres] = useState(false);
   const [selected, setSelected] = useState<BoardGame | null>(null);
   // Default to the familiar lists; the scatter map and spinner reel are openable
   // alternatives.
@@ -309,37 +318,52 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
           ))}
         </div>
 
-        {/* Genre on/off chips */}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {GENRE_ORDER.map((gn) => {
-            const on = !genresOff.has(gn);
-            return (
-              <button
-                key={gn}
-                type="button"
-                onClick={() => toggleGenre(gn)}
-                aria-pressed={on}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                  on
-                    ? "border-cream/30 bg-white/10 text-cream"
-                    : "border-cream/10 bg-transparent text-cream/35 line-through"
-                }`}
-              >
-                <span aria-hidden className="mr-1">
-                  {GENRE_EMOJI[gn]}
-                </span>
-                {GENRE_LABEL[gn]}
-              </button>
-            );
-          })}
-          {genresOff.size > 0 && (
+        {/* Genre filter — collapsed by default so the controls stay tidy */}
+        <div className="mt-3">
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setGenresOff(new Set())}
-              className="rounded-full px-2.5 py-1.5 text-xs font-semibold text-cream/55 underline hover:text-cream"
+              onClick={() => setShowGenres((v) => !v)}
+              aria-expanded={showGenres}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cream/55 hover:text-cream"
             >
-              reset
+              Filter by type
+              <span className={`transition-transform ${showGenres ? "rotate-180" : ""}`}>▾</span>
             </button>
+            {genresOff.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setGenresOff(new Set())}
+                className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-cream/70 hover:text-cream"
+              >
+                {genresOff.size} type{genresOff.size > 1 ? "s" : ""} hidden · reset
+              </button>
+            )}
+          </div>
+          {showGenres && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {GENRE_ORDER.map((gn) => {
+                const on = !genresOff.has(gn);
+                return (
+                  <button
+                    key={gn}
+                    type="button"
+                    onClick={() => toggleGenre(gn)}
+                    aria-pressed={on}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                      on
+                        ? "border-cream/30 bg-white/10 text-cream"
+                        : "border-cream/10 bg-transparent text-cream/35 line-through"
+                    }`}
+                  >
+                    <span aria-hidden className="mr-1">
+                      {GENRE_EMOJI[gn]}
+                    </span>
+                    {GENRE_LABEL[gn]}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
 
@@ -710,25 +734,32 @@ function GamesSpinner({
                   key={gm.id}
                   type="button"
                   onClick={() => reelRef.current?.scrollTo({ top: i * ROW, behavior: "smooth" })}
-                  className="flex w-full snap-center items-center gap-3 px-4 uppercase transition-all duration-150"
+                  className="flex w-full snap-center items-center gap-3 pr-4 uppercase transition-all duration-150"
                   style={{
                     height: ROW,
-                    opacity: dist === 0 ? 1 : dist === 1 ? 0.5 : dist === 2 ? 0.28 : 0.12,
-                    background: isAct ? col : "transparent",
-                    color: isAct ? "#141414" : "#ffffff",
-                    transform: `scale(${isAct ? 1 : 0.88})`,
+                    opacity: dist === 0 ? 1 : dist === 1 ? 0.55 : dist === 2 ? 0.32 : 0.14,
+                    background: isAct ? DIFF_TINT[gm.difficulty] : "transparent",
+                    color: "#ffffff",
+                    borderLeft: `4px solid ${isAct ? col : "transparent"}`,
+                    paddingLeft: isAct ? 12 : 16,
+                    transform: `scale(${isAct ? 1 : 0.9})`,
                   }}
                 >
-                  <span className="w-12 shrink-0 text-left font-body text-[11px] font-semibold tracking-wide">
+                  <span className="w-12 shrink-0 text-left font-body text-[11px] font-semibold tracking-wide text-white/70">
                     {gm.players}
                   </span>
                   <span
                     className="flex-1 truncate text-center"
-                    style={{ fontFamily: f.family, fontSize: `${(isAct ? 24 : 18) * f.scale}px`, lineHeight: 1 }}
+                    style={{
+                      fontFamily: f.family,
+                      fontSize: `${(isAct ? 24 : 18) * f.scale}px`,
+                      lineHeight: 1,
+                      color: isAct ? col : "#ffffff",
+                    }}
                   >
                     {gm.name}
                   </span>
-                  <span className="w-16 shrink-0 text-right font-body text-[11px] font-semibold tracking-wide">
+                  <span className="w-16 shrink-0 text-right font-body text-[11px] font-semibold tracking-wide text-white/70">
                     {gm.time}
                   </span>
                 </button>
