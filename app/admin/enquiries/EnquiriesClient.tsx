@@ -2588,6 +2588,7 @@ function EnquiryDrawer({
   const [note, setNote] = useState("");
   const [notes, setNotes] = useState(enquiry.notes);
   const [editNotes, setEditNotes] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -2633,6 +2634,7 @@ function EnquiryDrawer({
   useEffect(() => {
     setNotes(enquiry.notes);
     setEditNotes(false);
+    setNotesOpen(false);
     loadEnquiryMessages(enquiry.id)
       .then(setMessages)
       .catch(() => setMessages([]));
@@ -2862,48 +2864,77 @@ function EnquiryDrawer({
         <SectionDivider label="Notes" tone="yellow" />
 
         <div>
-          <div className="mb-1 flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                if (editNotes && notes !== enquiry.notes) onSavedField({ notes });
-                setEditNotes((v) => !v);
-              }}
-              className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
-            >
-              {editNotes ? "Done" : "Edit"}
-            </button>
-          </div>
-          {editNotes ? (
-            <>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                onBlur={() => {
-                  if (notes !== enquiry.notes) onSavedField({ notes });
-                }}
-                rows={4}
-                placeholder="One point per line…"
-                className={inputCls}
-              />
-              <Hint>
-                <p className="mt-1 text-[9px] text-cream/35">
-                  One point per line — they show as bullets.
-                </p>
-              </Hint>
-            </>
-          ) : toBullets(notes).length ? (
-            <ul className="space-y-1">
-              {toBullets(notes).map((b, i) => (
-                <li key={i} className="flex gap-1.5 text-sm text-cream/85">
-                  <span className="text-plonkTeal/70">•</span>
-                  <span>{b}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-cream/35">No notes yet — tap Edit to add.</p>
-          )}
+          {(() => {
+            const bullets = toBullets(notes);
+            const open = notesOpen || editNotes;
+            return (
+              <>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNotesOpen((v) => !v)}
+                    disabled={editNotes}
+                    className="flex items-center gap-1.5 text-[11px] font-semibold text-cream/55 hover:text-cream/80 disabled:opacity-60"
+                  >
+                    <span
+                      className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}
+                    >
+                      ▸
+                    </span>
+                    {open
+                      ? "Hide notes"
+                      : bullets.length
+                        ? `Show notes (${bullets.length} line${bullets.length === 1 ? "" : "s"})`
+                        : "Show notes"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editNotes && notes !== enquiry.notes)
+                        onSavedField({ notes });
+                      if (!editNotes) setNotesOpen(true);
+                      setEditNotes((v) => !v);
+                    }}
+                    className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
+                  >
+                    {editNotes ? "Done" : "Edit"}
+                  </button>
+                </div>
+                {!open ? null : editNotes ? (
+                  <>
+                    <textarea
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      onBlur={() => {
+                        if (notes !== enquiry.notes) onSavedField({ notes });
+                      }}
+                      rows={4}
+                      placeholder="One point per line…"
+                      className={inputCls}
+                    />
+                    <Hint>
+                      <p className="mt-1 text-[9px] text-cream/35">
+                        One point per line — they show as bullets.
+                      </p>
+                    </Hint>
+                  </>
+                ) : bullets.length ? (
+                  <ul className="space-y-1">
+                    {bullets.map((b, i) => (
+                      <li key={i} className="flex gap-1.5 text-sm text-cream/85">
+                        <span className="text-plonkTeal/70">•</span>
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-cream/35">
+                    No notes yet — tap Edit to add.
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <SectionDivider label="Conversation" tone="pink" />
