@@ -3030,48 +3030,6 @@ function EnquiryDrawer({
           </>
         )}
 
-        <SectionDivider label="Enquiry details" tone="cream" />
-
-        <dl className="space-y-1.5 text-sm">
-          <Row k="Email" v={enquiry.contact_email} />
-          <Row k="Phone" v={enquiry.contact_phone} />
-          <Row k="Wants" v={enquiry.event_type} />
-          <Row
-            k="Date"
-            v={enquiry.requested_date || enquiry.date_flex || "—"}
-          />
-          <Row
-            k="Party"
-            v={enquiry.party_size ? `${enquiry.party_size}` : "—"}
-          />
-          <Row k="Budget" v={enquiry.budget} />
-          <Row k="Source" v={SOURCE_LABEL[enquiry.source]} />
-        </dl>
-
-        {/* Calendar availability for the requested date */}
-        {enquiry.requested_date && avail && (
-          <div
-            className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
-              avail.busy
-                ? "border-plonkYellow/40 bg-plonkYellow/10"
-                : "border-plonkTeal/40 bg-plonkTeal/10"
-            }`}
-          >
-            <div className="font-bold uppercase tracking-wider">
-              {avail.busy ? "⚠ That date's getting busy" : "✓ That date looks free"}
-            </div>
-            <div className="mt-1 text-cream/70">
-              {avail.tableCount
-                ? `${avail.tableCount} table booking${avail.tableCount > 1 ? "s" : ""} (${avail.tableCovers} covers)`
-                : "No table bookings"}
-              {avail.poolCount ? ` · ${avail.poolCount} pool` : ""}
-              {avail.events.length
-                ? ` · On: ${avail.events.slice(0, 3).join(", ")}`
-                : ""}
-            </div>
-          </div>
-        )}
-
         <SectionDivider label="Notes" tone="yellow" />
 
         <div>
@@ -3257,6 +3215,32 @@ function EnquiryDrawer({
 
         {fulfilOpen && (
           <>
+            {/* Calendar availability for the requested date */}
+            {enquiry.requested_date && avail && (
+              <div
+                className={`mb-3 rounded-lg border px-3 py-2 text-xs ${
+                  avail.busy
+                    ? "border-plonkYellow/40 bg-plonkYellow/10"
+                    : "border-plonkTeal/40 bg-plonkTeal/10"
+                }`}
+              >
+                <div className="font-bold uppercase tracking-wider">
+                  {avail.busy
+                    ? "⚠ That date's getting busy"
+                    : "✓ That date looks free"}
+                </div>
+                <div className="mt-1 text-cream/70">
+                  {avail.tableCount
+                    ? `${avail.tableCount} table booking${avail.tableCount > 1 ? "s" : ""} (${avail.tableCovers} covers)`
+                    : "No table bookings"}
+                  {avail.poolCount ? ` · ${avail.poolCount} pool` : ""}
+                  {avail.events.length
+                    ? ` · On: ${avail.events.slice(0, 3).join(", ")}`
+                    : ""}
+                </div>
+              </div>
+            )}
+
             <FulfilmentSection enquiry={enquiry} onReload={onReload} />
 
             {enquiry.linked_kind === "booking" && enquiry.linked_id && (
@@ -4128,6 +4112,33 @@ function FulfilmentSection({
             </p>
           )}
 
+          {/* Enquiry at a glance — the details that used to live in a separate
+              "dead" section, folded in here next to the booking maker. */}
+          <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-lg border border-cream/10 bg-ink/40 p-2.5 text-xs">
+            {enquiry.event_type && (
+              <>
+                <dt className="text-cream/40 uppercase tracking-wider">Wants</dt>
+                <dd className="text-cream/85">{enquiry.event_type}</dd>
+              </>
+            )}
+            <dt className="text-cream/40 uppercase tracking-wider">Email</dt>
+            <dd className="truncate text-cream/85">{enquiry.contact_email || "—"}</dd>
+            {enquiry.contact_phone && (
+              <>
+                <dt className="text-cream/40 uppercase tracking-wider">Phone</dt>
+                <dd className="text-cream/85">{enquiry.contact_phone}</dd>
+              </>
+            )}
+            {enquiry.budget && (
+              <>
+                <dt className="text-cream/40 uppercase tracking-wider">Budget</dt>
+                <dd className="text-cream/85">{enquiry.budget}</dd>
+              </>
+            )}
+            <dt className="text-cream/40 uppercase tracking-wider">Source</dt>
+            <dd className="text-cream/85">{SOURCE_LABEL[enquiry.source]}</dd>
+          </dl>
+
           {/* Add booking — writes a real reservation + (optional) pay link */}
           <div>
             <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-plonkTeal/70">
@@ -4407,14 +4418,3 @@ function Field({
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
-  if (!v) return null;
-  return (
-    <div className="flex gap-2">
-      <dt className="w-16 shrink-0 text-[11px] uppercase tracking-wider text-cream/40">
-        {k}
-      </dt>
-      <dd className="min-w-0 break-words text-cream/85">{v}</dd>
-    </div>
-  );
-}
