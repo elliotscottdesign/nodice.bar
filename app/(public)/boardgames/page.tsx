@@ -205,6 +205,25 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
     [diff, genresOff],
   );
 
+  // Difficulty segmented-control options; the active segment fills with the same
+  // opaque difficulty tint as the spinner's resting row (no coloured dots).
+  const diffSegs: {
+    key: Difficulty | "all";
+    label: string;
+    count: number;
+    color?: string;
+    tint?: string;
+  }[] = [
+    { key: "all", label: "All", count: BOARD_GAMES.length },
+    ...DIFFICULTY_ORDER.map((d) => ({
+      key: d,
+      label: d.charAt(0).toUpperCase() + d.slice(1),
+      count: gamesByDifficulty(d).length,
+      color: DIFFICULTY_COLOR[d],
+      tint: DIFF_TINT[d],
+    })),
+  ];
+
   // Measure the plane so the de-overlap uses real pixels — this is what makes it
   // work on a phone: fewer pixels → the same spreading maths just packs tighter,
   // and filtering opens it back up. Debounced to the next frame.
@@ -296,26 +315,29 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
           </div>
         </div>
 
-        {/* Difficulty tabs */}
-        <div className="flex flex-wrap gap-2">
-          <Tab active={diff === "all"} onClick={() => setDiff("all")}>
-            All <span className="opacity-60">· {BOARD_GAMES.length}</span>
-          </Tab>
-          {DIFFICULTY_ORDER.map((d) => (
-            <Tab
-              key={d}
-              active={diff === d}
-              color={DIFFICULTY_COLOR[d]}
-              onClick={() => setDiff((cur) => (cur === d ? "all" : d))}
-            >
-              <span
-                className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full align-middle"
-                style={{ background: DIFFICULTY_COLOR[d] }}
-              />
-              {DIFFICULTY_LABEL[d]}
-              <span className="opacity-60"> · {gamesByDifficulty(d).length}</span>
-            </Tab>
-          ))}
+        {/* Difficulty — segmented control; active segment = opaque difficulty tint */}
+        <div className="flex w-full overflow-hidden rounded-xl border border-cream/15 sm:inline-flex sm:w-auto">
+          {diffSegs.map((o, idx) => {
+            const active = diff === o.key;
+            return (
+              <button
+                key={o.key}
+                type="button"
+                onClick={() => setDiff(o.key)}
+                aria-pressed={active}
+                className={`flex-1 whitespace-nowrap px-3 py-2.5 text-sm font-semibold transition sm:flex-none sm:px-5 ${
+                  idx > 0 ? "border-l border-cream/15" : ""
+                }`}
+                style={{
+                  background: active ? o.tint ?? "#2b2b30" : "transparent",
+                  color: active ? o.color ?? "#F4EFE6" : "rgba(238,230,216,0.5)",
+                }}
+              >
+                {o.label}
+                <span className="opacity-55"> · {o.count}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Genre filter — collapsed by default so the controls stay tidy */}
@@ -498,19 +520,6 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
           </div>
         )}
 
-        {/* legend */}
-        <div className="mt-3 flex flex-wrap gap-4 text-xs text-cream/55">
-          {DIFFICULTY_ORDER.map((d) => (
-            <span key={d} className="flex items-center gap-1.5">
-              <span
-                className="inline-block h-2.5 w-2.5 rounded-full"
-                style={{ background: DIFFICULTY_COLOR[d] }}
-              />
-              {DIFFICULTY_LABEL[d]}
-            </span>
-          ))}
-        </div>
-
         {/* selected-game detail (spinner shows its own side panel) */}
         {view !== "spinner" && selected && (
           <GameDetail
@@ -521,34 +530,6 @@ function GamesMap({ onAsk }: { onAsk: (name: string) => void }) {
         )}
       </div>
     </section>
-  );
-}
-
-function Tab({
-  active,
-  color,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  color?: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
-        active ? "text-forest" : "text-cream/75 hover:text-cream"
-      }`}
-      style={{
-        background: active ? color || YELLOW : "rgba(255,255,255,0.05)",
-        borderColor: active ? color || YELLOW : "rgba(245,240,230,0.2)",
-      }}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -680,8 +661,8 @@ function GamesSpinner({
   const reelRef = useRef<HTMLDivElement | null>(null);
   const settleRef = useRef<number | undefined>(undefined);
   const [activeIdx, setActiveIdx] = useState(0);
-  const ROW = 50;
-  const H = 350;
+  const ROW = 100;
+  const H = 520;
   const pad = (H - ROW) / 2;
 
   // On mount and whenever the filtered/sorted list changes: snap to the top and
@@ -745,21 +726,21 @@ function GamesSpinner({
                     transform: `scale(${isAct ? 1 : 0.9})`,
                   }}
                 >
-                  <span className="w-12 shrink-0 text-left font-body text-[11px] font-semibold tracking-wide text-white/70">
+                  <span className="w-16 shrink-0 text-left font-body text-[13px] font-semibold tracking-wide text-white/70">
                     {gm.players}
                   </span>
                   <span
                     className="flex-1 truncate text-center"
                     style={{
                       fontFamily: f.family,
-                      fontSize: `${(isAct ? 24 : 18) * f.scale}px`,
+                      fontSize: `${(isAct ? 38 : 26) * f.scale}px`,
                       lineHeight: 1,
                       color: isAct ? col : "#ffffff",
                     }}
                   >
                     {gm.name}
                   </span>
-                  <span className="w-16 shrink-0 text-right font-body text-[11px] font-semibold tracking-wide text-white/70">
+                  <span className="w-20 shrink-0 text-right font-body text-[13px] font-semibold tracking-wide text-white/70">
                     {gm.time}
                   </span>
                 </button>
@@ -887,14 +868,7 @@ function RulesHelper({ game, setGame, questionRef }: HelperProps) {
   return (
     <section id="rules-helper" className="scroll-mt-24 px-6 pb-8 pt-12">
       <div className="mx-auto max-w-2xl rounded-2xl border border-cream/15 bg-white/5 p-6 sm:p-8">
-        <h2 className="flex items-center gap-2.5 font-display text-2xl text-cream sm:text-3xl">
-          {/* No Dice dice logo in place of the 🎲 emoji (founder, 14 Dec 2026) */}
-          <img
-            src="/nodice-logo.png"
-            alt=""
-            aria-hidden="true"
-            className="h-7 w-auto shrink-0 sm:h-9"
-          />
+        <h2 className="font-display text-2xl text-cream sm:text-3xl">
           Don't know the rules?
         </h2>
         <p className="mt-2 text-sm text-cream/70">
