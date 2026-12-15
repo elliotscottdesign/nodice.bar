@@ -75,15 +75,19 @@ const BOOKING_DURATION_MIN = 120;
 const FULL_MESSAGE =
   "Sadly we are full at this time but you are welcome to come and take standing space at the bar or share the room with our other customers.";
 
-// "Book a Base" — Friday & Saturday nights (founder 13 Dec 2026). On busy
-// Fri/Sat nights a booking isn't a seated table for the whole group; it's a
-// BASE — two tables with under-seat storage and seating for 6 — held for the
-// WHOLE NIGHT from 8pm. Bring as many as you like; everyone beyond 6 stands.
-// There are 5 bases; once they're gone the night is full. Sun–Thu keep the
-// normal 2-hour seated-table flow (up to 22 at once). The server
-// (create-table-reservation / table-availability) is the authority on which
-// nights are base nights and on the cap — this mirrors it for the UI.
-const BASE_START = "20:00"; // 8pm
+// "Book a Base" — Friday & Saturday nights (founder 13 Dec 2026, revised 15 Dec
+// 2026). The floor converts to bases at 7pm: from then a booking is a BASE —
+// two tables with under-seat storage and seating for 6 — held for the WHOLE
+// NIGHT. Bring as many as you like; everyone beyond 6 stands. There are 5
+// bases; once they're gone the night is full. BEFORE 7pm on Fri/Sat you can
+// still book a normal 2-hour table (up to 22 seated at once), latest START 5pm
+// so it ends as bases begin. Sun–Thu keep the normal flow all evening. The
+// server (create-table-reservation / table-availability) is the authority on
+// the cutover and the caps — this mirrors it for the UI.
+const BASE_START = "19:00"; // 7pm — floor becomes bases
+// Fri/Sat: the last normal 2-hour table may START at 5pm (2h before the 7pm
+// base cutover). Later times only exist as a whole-night base.
+const FS_TABLE_LAST_START_MIN = 17 * 60; // 5:00 pm
 function isBaseNight(iso: string): boolean {
   const d = dayOfWeek(iso);
   return d === 5 || d === 6; // Friday or Saturday
@@ -258,18 +262,36 @@ function TableBookingPageInner() {
   // booked duration is computed per-night in submit() (base nights differ).
   const slotGenDuration = BOOKING_DURATION_MIN;
 
-  // Fri/Sat = "Book a Base" (founder 13 Dec 2026): whole-night base, no
-  // time grid, 5 bases a night. Drives the page title, the copy, and which
-  // availability call runs.
+  // Fri/Sat (founder 13 Dec 2026, revised 15 Dec 2026): the floor becomes
+  // whole-night bases at 7pm, but an early 2-hour table is still bookable
+  // before then (latest start 5pm). On a base night the customer chooses:
+  // early table OR whole-night base. `fsEarlyTable` = they picked the early
+  // table; otherwise the base is the default.
   const baseNight = isBaseNight(date);
-  const baseFull = baseNight && (baseAvail?.full ?? false);
+  const [fsEarlyTable, setFsEarlyTable] = useState(false);
+  // The booking being made is a whole-night base when it's a base night and
+  // the customer hasn't switched to an early table.
+  const bookingIsBase = baseNight && !fsEarlyTable;
+  const baseFull = bookingIsBase && (baseAvail?.full ?? false);
+  // Reset the early-table choice whenever we leave a base night, so a weeknight
+  // never inherits it.
+  useEffect(() => {
+    if (!baseNight && fsEarlyTable) setFsEarlyTable(false);
+  }, [baseNight, fsEarlyTable]);
 
-  // Raw slots from the bookable-product config. Filtered below
-  // when a blocking event is on this date — only slots that END by
-  // (event_start_time − 2h) survive.
+  // Raw slots from the bookable-product config. Filtered below when a blocking
+  // event is on this date (slots must END by event_start − 2h) and, on a base
+  // night, capped so the latest 2-hour table STARTS at 5pm.
   const slots = useMemo(() => {
     if (!cfg) return [];
-    const all = availableSlotsForDate(cfg, date, slotGenDuration);
+    let all = availableSlotsForDate(cfg, date, slotGenDuration);
+    if (isBaseNight(date)) {
+      all = all.filter((s) => {
+        const [hStr, mStr] = s.split(":");
+        const startMin = parseInt(hStr, 10) * 60 + parseInt(mStr || "0", 10);
+        return startMin <= FS_TABLE_LAST_START_MIN;
+      });
+    }
     if (slotCutoffMin === null) return all;
     return all.filter((s) => {
       const [hStr, mStr] = s.split(":");
@@ -328,8 +350,8 @@ function TableBookingPageInner() {
       setBaseAvail(null);
       return;
     }
-    // Base night: ask how many of the 5 bases are left (count, not slots).
-    if (baseNight) {
+    // Booking a base: ask how many of the 5 bases are left (count, not slots).
+    if (bookingIsBase) {
       setFullTimes(new Set());
       let cancelled = false;
       (async () => {
@@ -366,7 +388,8 @@ function TableBookingPageInner() {
         cancelled = true;
       };
     }
-    // Normal night: per-slot seated capacity (max 22 at once).
+    // Normal night, or a Fri/Sat EARLY table: per-slot seated capacity
+    // (max 22 at once).
     setBaseAvail(null);
     if (slots.length === 0) {
       setFullTimes(new Set());
@@ -405,7 +428,7 @@ function TableBookingPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [date, partySize, largeGroup, slots, baseNight]);
+  }, [date, partySize, largeGroup, slots, bookingIsBase]);
 
   // Drop a chosen time if it fills up under us (e.g. the party size grows,
   // or someone else takes the last seats while the page is open).
@@ -428,13 +451,13 @@ function TableBookingPageInner() {
       );
       return;
     }
-    // Fri/Sat base nights have no time grid — the base is 8pm till close.
-    // Everything else picks a 2-hour slot.
-    const effStart = baseNight ? BASE_START : time;
-    // Always a valid positive duration for the server's validator; on a base
-    // night the server overrides this to the whole-night length anyway.
+    // A whole-night base has no time grid — it starts at the 7pm cutover.
+    // An early table (or a weeknight) picks a 2-hour slot.
+    const effStart = bookingIsBase ? BASE_START : time;
+    // Always a valid positive duration for the server's validator; for a base
+    // the server overrides this to the whole-night length anyway.
     const effDur = BOOKING_DURATION_MIN;
-    if (baseNight) {
+    if (bookingIsBase) {
       if (baseFull) {
         setError(FULL_MESSAGE);
         return;
@@ -470,10 +493,10 @@ function TableBookingPageInner() {
           start_time: effStart,
           duration_minutes: effDur,
           party_size: partySize,
-          // Normal nights: bench tables for the party (2 seats each), and the
-          // server runs the 22-seated cap. Base nights: a base is two tables,
-          // and the server caps on a count of 5 bases (it overrides this).
-          resource_count: baseNight
+          // Seated tables (weeknights + Fri/Sat early): bench tables for the
+          // party (2 seats each), server runs the 22-seated cap. A base is two
+          // tables, capped on a count of 5 bases (the server overrides this).
+          resource_count: bookingIsBase
             ? 2
             : Math.max(1, Math.ceil(partySize / SEATS_PER_TABLE)),
           name: name.trim(),
@@ -499,12 +522,12 @@ function TableBookingPageInner() {
       // Strict no-show deposit (founder 10 Dec 2026): the table is only a
       // provisional HOLD until a card is saved. Set up the hold and send the
       // customer straight to the Stripe card-save page; the booking is
-      // confirmed (and the email sent) once the card lands. On a Fri/Sat base
-      // the hold is a flat £60 (BASE_SEATS heads), whatever the group size;
-      // other nights it's £10 × the booked party (founder 13 Dec 2026).
+      // confirmed (and the email sent) once the card lands. A Fri/Sat base
+      // holds a flat £60 (BASE_SEATS heads), whatever the group size; a seated
+      // table (weeknight or Fri/Sat early) is £10 × the booked party.
       const hold = await createDepositLink(
         reservationId,
-        baseNight ? BASE_SEATS : partySize,
+        bookingIsBase ? BASE_SEATS : partySize,
       );
       setRedirecting(true);
       window.location.href = hold.link;
@@ -618,7 +641,7 @@ function TableBookingPageInner() {
                 the date is blocked. Re-adds a picker the founder removed on
                 2026-06-25; now wanted back. */}
             <FormSection
-              label={baseNight ? "Roughly how many coming?" : "How many people?"}
+              label={bookingIsBase ? "Roughly how many coming?" : "How many people?"}
             >
               <BrandSelect
                 value={largeGroup ? LARGE_GROUP_VALUE : String(partySize)}
@@ -647,7 +670,7 @@ function TableBookingPageInner() {
               />
               {!largeGroup && (
                 <p className="mt-2 text-xs text-cream/55">
-                  {baseNight ? (
+                  {bookingIsBase ? (
                     <>
                       A base seats {BASE_SEATS} — everyone beyond that is very
                       welcome standing. Groups over {PARTY_SIZE_MAX}? Pick
@@ -714,11 +737,53 @@ function TableBookingPageInner() {
                 entirely for the over-12 email path. */}
             {!largeGroup && (
             <>
-            {/* Fri/Sat "Book a Base" (founder 13 Dec 2026): no time grid — a
-                base is the whole night from 8pm. Show the base explainer, or
+            {/* Fri/Sat: choose an early 2-hour table (last start 5pm) or the
+                whole-night base from 7pm (founder, 15 Dec 2026). Only shown
+                when the night is actually bookable. */}
+            {baseNight && !closed && !blockingEvent && (
+              <FormSection label="Early table or whole-night base?">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setFsEarlyTable(false)}
+                    className={`rounded-xl border px-4 py-3 text-left transition ${
+                      !fsEarlyTable
+                        ? "border-plonkTeal bg-plonkTeal/15 text-cream"
+                        : "border-cream/15 bg-white/[0.02] text-cream/70 hover:border-cream/40"
+                    }`}
+                  >
+                    <div className="text-sm font-bold uppercase tracking-wide">
+                      Whole-night base
+                    </div>
+                    <div className="mt-1 text-xs text-cream/60">
+                      From 7pm till close · seats {BASE_SEATS}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFsEarlyTable(true)}
+                    className={`rounded-xl border px-4 py-3 text-left transition ${
+                      fsEarlyTable
+                        ? "border-plonkTeal bg-plonkTeal/15 text-cream"
+                        : "border-cream/15 bg-white/[0.02] text-cream/70 hover:border-cream/40"
+                    }`}
+                  >
+                    <div className="text-sm font-bold uppercase tracking-wide">
+                      Early table
+                    </div>
+                    <div className="mt-1 text-xs text-cream/60">
+                      2 hours · latest start 5pm
+                    </div>
+                  </button>
+                </div>
+              </FormSection>
+            )}
+
+            {/* Fri/Sat whole-night base (founder 13 Dec 2026): no time grid — a
+                base is the whole night from 7pm. Show the base explainer, or
                 the full-up message once all 5 bases are taken. Any blocking
                 event on a base night closes the whole night. */}
-            {baseNight &&
+            {bookingIsBase &&
               (blockingEvent ? (
                 <div className="rounded-2xl border border-plonkPink/40 bg-plonkPink/10 px-6 py-7 text-cream">
                   <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-plonkPink">
@@ -756,22 +821,23 @@ function TableBookingPageInner() {
                   ) : (
                     <div className="rounded-2xl border border-plonkTeal/40 bg-plonkTeal/10 px-6 py-6 text-cream">
                       <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-plonkTeal">
-                        Whole night · from 8pm
+                        Whole night · from 7pm
                       </div>
                       <p className="mt-3 max-w-prose text-sm leading-relaxed text-cream/85">
-                        On Friday &amp; Saturday nights a booking gets you a{" "}
+                        From 7pm on Friday &amp; Saturday a booking gets you a{" "}
                         <span className="font-semibold text-cream">base</span> —
                         two tables with under-seat storage and seating for{" "}
-                        {BASE_SEATS} — yours for the whole night from 8pm till
+                        {BASE_SEATS} — yours for the whole night from 7pm till
                         close. Bring as many as you like; everyone beyond{" "}
-                        {BASE_SEATS} is very welcome standing with you.
+                        {BASE_SEATS} is very welcome standing with you. Want an
+                        earlier sit-down? Switch to an early table above.
                       </p>
                     </div>
                   )}
                 </FormSection>
               ) : null)}
 
-            {!baseNight && (
+            {!bookingIsBase && (
             <>
             {/* HARD-BLOCK panel — only when a blocking event has NO
                 start_time set (e.g. "Fixture TBC" matches). With no
@@ -970,7 +1036,7 @@ function TableBookingPageInner() {
             {!blockedFromBooking &&
               !closed &&
               !baseFull &&
-              !(baseNight && blockingEvent) && (
+              !(bookingIsBase && blockingEvent) && (
             <>
             <div className="grid gap-6 sm:grid-cols-2">
               <FormSection label="Name">
@@ -1047,30 +1113,30 @@ function TableBookingPageInner() {
                 never hard-coded. */}
             <div className="rounded-xl border border-plonkYellow/30 bg-plonkYellow/5 px-5 py-4 text-sm leading-relaxed text-cream/85">
               <span className="font-bold text-plonkYellow">
-                Holding your {baseNight ? "base" : "table"}:
+                Holding your {bookingIsBase ? "base" : "table"}:
               </span>{" "}
-              {baseNight ? baseDepositCopy() : depositPolicyCopy()} You&rsquo;ll
+              {bookingIsBase ? baseDepositCopy() : depositPolicyCopy()} You&rsquo;ll
               save your card on the next step — Stripe-secured, we never see the
               number.
             </div>
 
             <button
               type="submit"
-              disabled={submitting || (baseNight ? baseFull : !time)}
+              disabled={submitting || (bookingIsBase ? baseFull : !time)}
               className="w-full rounded-full bg-plonkPink py-4 text-sm font-bold uppercase tracking-widest text-white shadow-lg shadow-plonkPink/20 transition hover:bg-plonkPink/90 disabled:opacity-50"
             >
               {submitting
-                ? baseNight
+                ? bookingIsBase
                   ? "Booking…"
                   : "Reserving…"
-                : baseNight
+                : bookingIsBase
                   ? "Book a base & save card"
                   : "Reserve & save card"}
             </button>
 
             <p className="text-center text-xs text-cream/55">
               Nothing charged now — your card only holds the{" "}
-              {baseNight ? "base" : "table"}. Free cancellation up to 24 hours
+              {bookingIsBase ? "base" : "table"}. Free cancellation up to 24 hours
               before.
             </p>
             </>

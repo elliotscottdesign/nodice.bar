@@ -136,15 +136,21 @@ const HOLD_TTL_MIN = 20;
 // =============================================================
 // "Book a Base" — Friday & Saturday nights (founder rule, 13 Dec 2026)
 // =============================================================
-// On busy Fri/Sat nights we don't seat whole groups. A booking is a BASE:
-// two tables with under-seat storage and seating for SIX, held for the
-// WHOLE NIGHT from 8pm. Groups can be any size — we seat 6, the rest are
-// welcome standing. There are BASE_COUNT bases, so the cap is a COUNT of
-// bases (not a seat total): once all 5 are taken for the night it's full.
-// Sun–Thu are unchanged (full seating up to 22, 2-hour windows).
+// On busy Fri/Sat nights the floor converts to the "spaces / bases" layout at
+// 7pm (founder, 15 Dec 2026). From then a booking is a BASE: two tables with
+// under-seat storage and seating for SIX, held for the WHOLE NIGHT. Groups can
+// be any size — we seat 6, the rest are welcome standing. There are BASE_COUNT
+// bases, so the cap is a COUNT of bases (not a seat total): once all 5 are
+// taken it's full.
+//
+// BEFORE 7pm on Fri/Sat the floor is still normal tables (22-seat cap, 2-hour
+// windows) — so a customer can still book an early table, latest START 5pm
+// (2 hours before the 7pm switch, so a 2-hour table ends right as bases begin).
+// Sun–Thu are unchanged.
 const BASE_COUNT = 5; // bases bookable per Fri/Sat night (5 × 2 tables)
-const BASE_START = "20:00"; // 8pm — a base is yours for the whole night
-const BASE_DURATION_MIN = 240; // nominal 8pm→midnight; a base runs till close
+const BASE_START = "19:00"; // 7pm — the floor goes to bases; a base is the whole night
+const BASE_DURATION_MIN = 300; // nominal 7pm→midnight; a base runs till close
+const BASE_LAST_TABLE_START = "17:00"; // Fri/Sat: last early-table start is 5pm
 function isBaseNight(iso: string): boolean {
   const d = dayOfWeekUtc(iso);
   return d === 5 || d === 6; // Friday or Saturday
@@ -300,17 +306,30 @@ Deno.serve(async (req) => {
   if (!v.ok) return jsonResponse({ error: v.error }, { status: 400 });
   const input = v.input;
 
-  // Fri/Sat = "Book a Base" (founder 13 Dec 2026). The server, not the
-  // client, decides a base night — so a crafted request can't dodge it, and
-  // office/CRM Fri/Sat bookings fall under the same 5-base cap. Normalise the
-  // booking to the whole-night base shape (8pm, two tables) before the
-  // cutoff/lead checks run on start_time. party_size stays as-is (the group's
-  // rough headcount, for the office) — seating is always 6, charged as £60.
+  // Fri/Sat (founder 13 Dec 2026, revised 15 Dec 2026). The floor converts to
+  // bases at 7pm. The SERVER, not the client, decides which side of 7pm a
+  // booking falls on — so a crafted request can't dodge it, and office/CRM
+  // Fri/Sat bookings follow the same rule:
+  //   • start at/after 7pm → a BASE: normalise to the whole-night shape
+  //     (7pm, two tables, 5-base cap). party_size stays (the group's rough
+  //     headcount) — seating is 6, charged as £60.
+  //   • start before 7pm → a normal early table (22-seat cap, 2-hour window),
+  //     but the latest start is 5pm so it ends as bases begin. A crafted start
+  //     between 5pm and 7pm is refused (no table fits, bases aren't open yet).
   const baseNight = isBaseNight(input.reservation_date);
-  if (baseNight) {
+  const isBaseBooking = baseNight && timeToMin(input.start_time) >= timeToMin(BASE_START);
+  if (isBaseBooking) {
     input.start_time = BASE_START;
     input.duration_minutes = BASE_DURATION_MIN;
     input.resource_count = 2; // a base is two tables
+  } else if (baseNight && timeToMin(input.start_time) > timeToMin(BASE_LAST_TABLE_START)) {
+    return jsonResponse(
+      {
+        error:
+          "On Friday & Saturday the last table starts at 5pm — after that the floor becomes whole-night bases from 7pm.",
+      },
+      { status: 423 },
+    );
   }
 
   // Master kill-switch — admin flips this in /admin/products/table.
@@ -494,21 +513,32 @@ Deno.serve(async (req) => {
         Date.parse(String(row.deposit_hold_expires_at)) > nowMs),
   );
 
-  if (baseNight) {
-    // Fri/Sat: each live table booking is ONE base, whatever its party
-    // size. Cap is a count of bases, not a seat total. Office/CRM Fri/Sat
-    // table bookings sit in the same pool, so they count too.
-    if (liveRows.length >= BASE_COUNT) {
+  // A live row is a BASE when it starts at/after the 7pm switch on a base
+  // night; everything else is an early/normal seated table. The two caps are
+  // separate: bases count against the 5-base cap, early tables against the
+  // 22-seat cap. They never overlap in time (early tables end by 7pm).
+  const baseStartMin = timeToMin(BASE_START);
+  const isBaseRow = (row: { start_time: string | null }) =>
+    baseNight && !!row.start_time && timeToMin(String(row.start_time)) >= baseStartMin;
+
+  if (isBaseBooking) {
+    // Fri/Sat from 7pm: each live BASE is one base, whatever its party size.
+    // Cap is a count of bases, not a seat total. Office/CRM Fri/Sat base
+    // bookings sit in the same pool, so they count too. Early tables (before
+    // 7pm) are a different layout and don't count here.
+    const liveBases = liveRows.filter(isBaseRow);
+    if (liveBases.length >= BASE_COUNT) {
       return jsonResponse({ error: FULL_MESSAGE, full: true }, { status: 409 });
     }
   } else {
-    // Sun–Thu: 22 seated at any one time across overlapping 2-hour windows.
-    // The peak inside the new window is at an interval-start point, so we
-    // test the new start plus every existing start that lands inside it.
+    // Sun–Thu (and Fri/Sat BEFORE 7pm): 22 seated at any one time across
+    // overlapping 2-hour windows. The peak inside the new window is at an
+    // interval-start point, so we test the new start plus every existing
+    // start that lands inside it. Bases don't count (separate layout).
     type Seg = { s: number; e: number; p: number };
     const segs: Seg[] = [];
     for (const row of liveRows) {
-      if (!row.start_time) continue;
+      if (!row.start_time || isBaseRow(row)) continue;
       const s = timeToMin(String(row.start_time));
       const dur = Number(row.duration_minutes) || 120;
       segs.push({ s, e: s + dur, p: Number(row.party_size) || 0 });

@@ -53,9 +53,11 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 });
 
 const MAX_CONCURRENT_SEATED = 22; // keep in step with create-table-reservation
-// Fri/Sat "Book a Base": 5 bases a night, counted as rows not seats (keep in
-// step with create-table-reservation).
+// Fri/Sat "Book a Base": from 7pm the floor is 5 bases, counted as rows not
+// seats. Before 7pm it's normal early tables (22-seat cap). Keep in step with
+// create-table-reservation.
 const BASE_COUNT = 5;
+const BASE_START = "19:00"; // 7pm — bases from here; early tables are before it
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}(:\d{2})?$/;
 
@@ -138,10 +140,18 @@ Deno.serve(async (req) => {
         Date.parse(String(row.deposit_hold_expires_at)) > nowMs),
   );
 
-  // Fri/Sat "Book a Base": availability is how many of the 5 bases are left
-  // (a count of live table rows), not a per-slot seat total. No time grid.
-  if (isBaseNight(date)) {
-    const used = liveRows.length;
+  // A live row is a BASE when it starts at/after the 7pm switch on a base
+  // night; everything else is an early seated table.
+  const baseStartMin = timeToMin(BASE_START);
+  const baseNight = isBaseNight(date);
+  const isBaseRow = (row: { start_time: string | null }) =>
+    baseNight && !!row.start_time && timeToMin(String(row.start_time)) >= baseStartMin;
+
+  // Fri/Sat base availability: how many of the 5 bases are left (a count of
+  // live BASE rows). Early tables don't count. Returned when no slot list is
+  // asked for (the base card just needs the remaining count).
+  if (baseNight && slots.length === 0) {
+    const used = liveRows.filter(isBaseRow).length;
     const remaining = Math.max(0, BASE_COUNT - used);
     return jsonResponse({
       mode: "base",
@@ -151,10 +161,12 @@ Deno.serve(async (req) => {
     });
   }
 
+  // Per-slot seated capacity. On a base night this serves the early-table
+  // grid (before 7pm); bases are a separate layout and don't count.
   type Seg = { s: number; e: number; p: number };
   const segs: Seg[] = [];
   for (const row of liveRows) {
-    if (!row.start_time) continue;
+    if (!row.start_time || isBaseRow(row)) continue;
     const s = timeToMin(String(row.start_time));
     const dur = Number(row.duration_minutes) || 120;
     segs.push({ s, e: s + dur, p: Number(row.party_size) || 0 });
