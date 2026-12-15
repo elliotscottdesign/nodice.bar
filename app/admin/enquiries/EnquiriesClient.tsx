@@ -3301,7 +3301,12 @@ function EnquiryDrawer({
           enquiry={enquiry}
           messages={messages}
           onClose={() => setComposeOpen(false)}
-          onSent={refreshThread}
+          onSent={async () => {
+            await refreshThread();
+            // Refresh the board too, so the just-sent reply updates the card's
+            // activity (otherwise it keeps showing "Needs a reply").
+            await onReload();
+          }}
         />
       )}
     </div>
