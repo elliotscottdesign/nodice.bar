@@ -4267,35 +4267,26 @@ function FulfilmentSection({
                     <input
                       value={bAmount}
                       onChange={(e) => {
+                        if (bKind === "pool") return; // pool fee is locked
                         setBAmountTouched(true);
                         setBAmount(e.target.value);
                       }}
+                      readOnly={bKind === "pool"}
                       inputMode="decimal"
                       placeholder={bKind === "pool" ? "Auto-priced" : "Amount (opt.)"}
-                      className="w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35"
+                      className={`w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35 ${
+                        bKind === "pool" ? "cursor-not-allowed opacity-80" : ""
+                      }`}
                     />
                   </div>
                 </div>
                 {bKind === "pool" && (
                   <p className="text-[10px] text-cream/45">
-                    🎱 Pool auto-priced from the booking rates
+                    🔒 Pool fee locked to the standard rate (£6 / 30 min)
                     {poolEstimatePence > 0
                       ? ` — £${(poolEstimatePence / 100).toFixed(2)} for ${bDuration || 0} min`
                       : " — set date, time & minutes"}
-                    . Edit the amount to override.
-                    {bAmountTouched && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBAmountTouched(false);
-                          if (poolEstimatePence > 0)
-                            setBAmount((poolEstimatePence / 100).toFixed(2));
-                        }}
-                        className="ml-1 font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
-                      >
-                        Reset
-                      </button>
-                    )}
+                    . Can&apos;t be mistyped.
                   </p>
                 )}
                 <button

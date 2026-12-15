@@ -185,9 +185,6 @@ export default function BarReservationsClient({
     amount: string; // pounds, as typed
     email: boolean;
   } | null>(null);
-  // Tracks whether the office hand-edited the fee — once touched we stop
-  // auto-overwriting it when they change the date / time / duration.
-  const [poolAmountTouched, setPoolAmountTouched] = useState(false);
   // Transient per-row note ("Pool time added — link copied", etc.).
   const [poolMsg, setPoolMsg] = useState<{ id: string; text: string } | null>(
     null,
@@ -307,7 +304,6 @@ export default function BarReservationsClient({
     const date = r.reservation_date;
     const time = (r.start_time ?? "19:00").slice(0, 5);
     const duration = "60";
-    setPoolAmountTouched(false);
     setPoolForm({
       date,
       time,
@@ -317,18 +313,16 @@ export default function BarReservationsClient({
     });
     setPoolFormId(r.id);
   }
-  // Recompute the auto fee when date/time/duration change, unless the
-  // office has hand-edited the amount.
+  // The pool fee is LOCKED to the config rate — always recompute it from
+  // date/time/duration; it's never hand-editable (no mis-key possible).
   function updatePoolField(
     patch: Partial<{ date: string; time: string; duration: string; amount: string; email: boolean }>,
   ) {
     setPoolForm((f) => {
       if (!f) return f;
       const next = { ...f, ...patch };
-      if (!poolAmountTouched && !("amount" in patch)) {
-        const mins = parseInt(next.duration, 10);
-        next.amount = poundsFromEstimate(next.date, next.time, mins || 0);
-      }
+      const mins = parseInt(next.duration, 10);
+      next.amount = poundsFromEstimate(next.date, next.time, mins || 0);
       return next;
     });
   }
@@ -1388,18 +1382,16 @@ export default function BarReservationsClient({
                       <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">Pool fee (£)</label>
                       <input
                         type="number"
-                        min={0}
-                        step="0.50"
                         value={poolForm.amount}
-                        onChange={(e) => {
-                          setPoolAmountTouched(true);
-                          setPoolForm((f) => (f ? { ...f, amount: e.target.value } : f));
-                        }}
-                        className={editInputCls + " mt-1"}
+                        readOnly
+                        tabIndex={-1}
+                        aria-readonly="true"
+                        className={editInputCls + " mt-1 cursor-not-allowed opacity-80"}
                       />
                       <Hint>
                         <p className="mt-1 text-[10px] text-cream/45">
-                          Auto from the pool rate — edit to override.
+                          🔒 Locked to the standard pool rate (£6 / 30 min) by
+                          date, time &amp; length. Can&apos;t be mistyped.
                         </p>
                       </Hint>
                     </div>

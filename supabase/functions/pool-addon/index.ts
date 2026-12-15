@@ -322,15 +322,15 @@ Deno.serve(async (req) => {
   // quantities (existing unpaid + newly added).
   let poolPence = 0;
   if (poolSpec) {
-    if (typeof poolSpec.amount_pence === "number" && poolSpec.amount_pence > 0) {
-      poolPence = Math.round(poolSpec.amount_pence);
-    } else {
-      poolPence = await feeFromConfig(
-        poolSpec.reservation_date,
-        startTime,
-        poolSpec.duration_minutes,
-      );
-    }
+    // Pool is ALWAYS priced from the live config (£6/30min), never from a
+    // client-supplied amount — so a mistyped figure can't underprice pool (a
+    // booking once got pool at £0.50 for 90 min via the free-text field).
+    // A genuine discount must be a separate, deliberate action, not this field.
+    poolPence = await feeFromConfig(
+      poolSpec.reservation_date,
+      startTime,
+      poolSpec.duration_minutes,
+    );
     if (!Number.isFinite(poolPence) || poolPence <= 0) {
       return jsonResponse(
         { error: "Could not work out a positive pool fee" },
