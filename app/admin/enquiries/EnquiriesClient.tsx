@@ -2955,6 +2955,156 @@ function EnquiryDrawer({
           />
         </div>
 
+        {/* Action bar — moved up under the stage control, colour-coded with
+            opaque segments (founder, 16 Dec). Notes / + Note / Invite expand a
+            panel below; Save / Archive / Delete act. */}
+        <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
+          {(() => {
+            const n = toBullets(notes).length;
+            const tab = (
+              key: "notes" | "note" | "invite",
+              label: string,
+              base: string,
+              open: string,
+            ) => (
+              <button
+                type="button"
+                onClick={() => setBottomPanel((p) => (p === key ? null : key))}
+                className={`flex-1 border-r border-black/25 px-2 py-2 text-white transition ${
+                  bottomPanel === key ? open : base
+                }`}
+              >
+                {label}
+              </button>
+            );
+            return (
+              <>
+                {tab(
+                  "notes",
+                  n ? `Notes · ${n}` : "Notes",
+                  "bg-slate-600 hover:bg-slate-500",
+                  "bg-slate-400 ring-1 ring-inset ring-white/70",
+                )}
+                {tab(
+                  "note",
+                  "+ Note",
+                  "bg-sky-600 hover:bg-sky-500",
+                  "bg-sky-400 ring-1 ring-inset ring-white/70",
+                )}
+                {tab(
+                  "invite",
+                  "Invite",
+                  "bg-violet-600 hover:bg-violet-500",
+                  "bg-violet-400 ring-1 ring-inset ring-white/70",
+                )}
+                <button
+                  type="button"
+                  onClick={onSave}
+                  title="Save for later — keeps the email in Gmail, clears it from the list"
+                  className="flex-1 border-r border-black/25 bg-emerald-600 px-2 py-2 text-white transition hover:bg-emerald-500"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={onArchive}
+                  title="Archive — hide as not relevant and clear it out of the Gmail inbox"
+                  className="flex-1 border-r border-black/25 bg-amber-500 px-2 py-2 text-ink transition hover:bg-amber-400"
+                >
+                  Archive
+                </button>
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  title="Delete — remove from the CRM, archive the email out of Gmail"
+                  className="flex-1 bg-red-600 px-2 py-2 text-white transition hover:bg-red-500"
+                >
+                  Delete
+                </button>
+              </>
+            );
+          })()}
+        </div>
+
+        {bottomPanel === "notes" && (
+          <div className="mt-2 rounded-lg border border-cream/10 bg-ink/40 p-2.5">
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+                Booking notes
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (editNotes && notes !== enquiry.notes)
+                    onSavedField({ notes });
+                  setEditNotes((v) => !v);
+                }}
+                className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
+              >
+                {editNotes ? "Done" : "Edit"}
+              </button>
+            </div>
+            {editNotes ? (
+              <>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  onBlur={() => {
+                    if (notes !== enquiry.notes) onSavedField({ notes });
+                  }}
+                  rows={4}
+                  placeholder="One point per line…"
+                  className={inputCls}
+                />
+                <p className="mt-1 text-[9px] text-cream/35">
+                  One point per line — they show as bullets.
+                </p>
+              </>
+            ) : toBullets(notes).length ? (
+              <ul className="space-y-1">
+                {toBullets(notes).map((b, i) => (
+                  <li key={i} className="flex gap-1.5 text-sm text-cream/85">
+                    <span className="text-plonkTeal/70">•</span>
+                    <span>{b}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-cream/35">
+                No notes yet — tap Edit to add.
+              </p>
+            )}
+          </div>
+        )}
+
+        {bottomPanel === "note" && (
+          <div className="mt-2 flex gap-2">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addNote();
+              }}
+              placeholder="Add an internal note (team only)…"
+              className={inputCls}
+            />
+            <button
+              type="button"
+              onClick={addNote}
+              disabled={sending}
+              className="shrink-0 rounded-full border border-cream/25 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/70 disabled:opacity-40"
+            >
+              Add
+            </button>
+          </div>
+        )}
+
+        {bottomPanel === "invite" && (
+          <div className="mt-2">
+            <PosterSection enquiry={enquiry} onReload={onReload} defaultOpen />
+          </div>
+        )}
+
         {chaseOpen && (
           <>
         <SectionDivider label="Chase & routing" tone="amber" />
@@ -3197,137 +3347,6 @@ function EnquiryDrawer({
               </div>
             )}
           </>
-        )}
-
-        {/* Bottom bar — one segmented control for notes + housekeeping. Notes /
-            + Note / Invite expand a panel below; Save / Archive / Delete act. */}
-        <div className="mt-7 flex w-full overflow-hidden rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
-          {(() => {
-            const n = toBullets(notes).length;
-            const tab = (key: "notes" | "note" | "invite", label: string) => (
-              <button
-                type="button"
-                onClick={() => setBottomPanel((p) => (p === key ? null : key))}
-                className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
-                  bottomPanel === key
-                    ? "bg-cream/10 text-cream"
-                    : "text-cream/55 hover:bg-cream/5"
-                }`}
-              >
-                {label}
-              </button>
-            );
-            return (
-              <>
-                {tab("notes", n ? `Notes · ${n}` : "Notes")}
-                {tab("note", "+ Note")}
-                {tab("invite", "Invite")}
-                <button
-                  type="button"
-                  onClick={onSave}
-                  title="Save for later — keeps the email in Gmail, clears it from the list"
-                  className="flex-1 border-r border-cream/15 px-2 py-1.5 text-cream/55 transition hover:bg-cream/5 hover:text-plonkTeal"
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  onClick={onArchive}
-                  title="Archive — hide as not relevant and clear it out of the Gmail inbox"
-                  className="flex-1 border-r border-cream/15 px-2 py-1.5 text-cream/55 transition hover:bg-cream/5 hover:text-amber-300"
-                >
-                  Archive
-                </button>
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  title="Delete — remove from the CRM, archive the email out of Gmail"
-                  className="flex-1 px-2 py-1.5 text-red-400/80 transition hover:bg-red-500/10 hover:text-red-400"
-                >
-                  Delete
-                </button>
-              </>
-            );
-          })()}
-        </div>
-
-        {bottomPanel === "notes" && (
-          <div className="mt-2 rounded-lg border border-cream/10 bg-ink/40 p-2.5">
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
-                Booking notes
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (editNotes && notes !== enquiry.notes)
-                    onSavedField({ notes });
-                  setEditNotes((v) => !v);
-                }}
-                className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
-              >
-                {editNotes ? "Done" : "Edit"}
-              </button>
-            </div>
-            {editNotes ? (
-              <>
-                <textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  onBlur={() => {
-                    if (notes !== enquiry.notes) onSavedField({ notes });
-                  }}
-                  rows={4}
-                  placeholder="One point per line…"
-                  className={inputCls}
-                />
-                <p className="mt-1 text-[9px] text-cream/35">
-                  One point per line — they show as bullets.
-                </p>
-              </>
-            ) : toBullets(notes).length ? (
-              <ul className="space-y-1">
-                {toBullets(notes).map((b, i) => (
-                  <li key={i} className="flex gap-1.5 text-sm text-cream/85">
-                    <span className="text-plonkTeal/70">•</span>
-                    <span>{b}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs text-cream/35">
-                No notes yet — tap Edit to add.
-              </p>
-            )}
-          </div>
-        )}
-
-        {bottomPanel === "note" && (
-          <div className="mt-2 flex gap-2">
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") addNote();
-              }}
-              placeholder="Add an internal note (team only)…"
-              className={inputCls}
-            />
-            <button
-              type="button"
-              onClick={addNote}
-              disabled={sending}
-              className="shrink-0 rounded-full border border-cream/25 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/70 disabled:opacity-40"
-            >
-              Add
-            </button>
-          </div>
-        )}
-
-        {bottomPanel === "invite" && (
-          <div className="mt-2">
-            <PosterSection enquiry={enquiry} onReload={onReload} defaultOpen />
-          </div>
         )}
       </div>
 
