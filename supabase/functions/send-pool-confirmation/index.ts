@@ -91,6 +91,21 @@ function formatDuration(min: number): string {
   if (min % 60 === 0) return `${min / 60} hr${min === 60 ? "" : "s"}`;
   return `${(min / 60).toFixed(1)} hrs`;
 }
+// A seating TABLE has no customer-chosen length (founder rule): a normal
+// table is a fixed 2 hours, and a Fri/Sat whole-night BASE (a booking from
+// 7pm on a Fri/Sat) is "the whole night". So the confirmation email shows
+// those words, never a raw figure off duration_minutes — which, for a base,
+// would read like "5 hrs", and for an old pre-fix row like "4.5 hrs". Pool
+// bookings keep their real, variable length (handled by formatDuration).
+const BASE_START_MIN = 19 * 60; // 7pm — the Fri/Sat floor becomes bases
+function tableLengthLabel(dateIso: string, startTime: string | null): string {
+  const dow = new Date(`${dateIso}T00:00:00Z`).getUTCDay(); // 0=Sun … 6=Sat
+  const isWeekendNight = dow === 5 || dow === 6;
+  const [h, m] = (startTime || "").split(":");
+  const startMin = (parseInt(h, 10) || 0) * 60 + (parseInt(m, 10) || 0);
+  const isBase = isWeekendNight && startMin >= BASE_START_MIN;
+  return isBase ? "Whole night" : "2 hours";
+}
 
 type ExtrasLine = { label: string; detail: string; amount: string };
 type Extras = {
@@ -471,7 +486,10 @@ Deno.serve(async (req) => {
     firstName,
     bookingDate: formatDate(r.reservation_date),
     startTime: formatTime(r.start_time),
-    duration: formatDuration(r.duration_minutes),
+    duration:
+      kind === "table"
+        ? tableLengthLabel(r.reservation_date, r.start_time)
+        : formatDuration(r.duration_minutes),
     partySize: r.party_size,
     amountPaid: formatPounds(r.amount_pence ?? 0),
     notes: includeNotes ? r.notes : null,
