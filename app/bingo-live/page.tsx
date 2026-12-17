@@ -118,18 +118,25 @@ function DiceKeyframes() {
 
 export default function BingoLivePage() {
   const [called, setCalled] = useState<number[]>([]);
-  const [last, setLast] = useState<number | null>(null);
+  // `shownN` is the number the big spot shows at rest. It only ever moves
+  // FORWARD to a newly-drawn ball: a draw sets it at the reveal, and the poll
+  // advances it only when a genuinely new ball lands AND we're not mid-spin.
+  // That single rule kills the reveal glitch — the spot never snaps back to the
+  // previous number while the committed ball is still a poll-tick behind the
+  // animation. `shownRef` mirrors it for the poll's (run-once) closure.
+  const [shownN, setShownN] = useState<number | null>(null);
+  const shownRef = useRef<number | null>(null);
   const [won, setWon] = useState<string[]>([]);
   const [nextRound, setNextRound] = useState<Date | null>(null);
   const [connected, setConnected] = useState(false);
   const [flash, setFlash] = useState(false);
-  const prevLast = useRef<number | null>(null);
 
-  // Synced dice-roll overlay state.
+  // Synced dice-spin state.
   const [rolling, setRolling] = useState(false);
   const [reveal, setReveal] = useState(false);
   const [drawN, setDrawN] = useState<number | null>(null);
   const [rollDelay, setRollDelay] = useState(0); // negative = already mid-draw
+  const rollingRef = useRef(false); // mirror of `rolling` for the poll closure
   const seenDraw = useRef<number | null>(null); // epoch of the draw we handled
   const drawTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -141,24 +148,51 @@ export default function BingoLivePage() {
     drawTimers.current = [];
   };
 
+  const fireFlash = () => {
+    setFlash(true);
+    window.setTimeout(() => setFlash(false), 650);
+  };
+
+  // Move the big spot to ball `n` (optionally with the pink flash). Keeps the
+  // ref in step so the poll can tell "already shown" from "genuinely new".
+  const showNumber = (n: number | null, flash: boolean) => {
+    setShownN(n);
+    shownRef.current = n;
+    if (flash) fireFlash();
+  };
+
   // Play (or catch up on) a draw that started at epoch `started` for ball `n`.
+  // Only the big spot animates. The reveal lands a beat (~2.3s) after the draw
+  // started — a hair behind the caller's own dice — and the spin is over by
+  // DRAW_MS (≤3s). `n` is the committed ball (draw_target, written server-side
+  // before the spin), so revealing it always lands on real data, never a guess.
   const startDraw = (started: number, n: number | null) => {
     const age = Date.now() - started;
-    if (age >= DRAW_MS) return; // the whole roll is already over — just the board
+    if (age >= DRAW_MS) {
+      // Missed the whole spin — just make sure the committed ball is shown.
+      if (n != null && n !== shownRef.current) showNumber(n, false);
+      return;
+    }
     clearDrawTimers();
     setDrawN(n);
-    setRollDelay(-age); // keep the dice in phase with the caller
+    setRollDelay(-age); // keep the die in phase with the caller
     setRolling(true);
+    rollingRef.current = true;
+    const doReveal = () => {
+      setReveal(true);
+      if (n != null) showNumber(n, true); // hand the spot straight to the ball
+    };
     if (age < REVEAL_AT) {
       setReveal(false);
-      drawTimers.current.push(setTimeout(() => setReveal(true), REVEAL_AT - age));
+      drawTimers.current.push(setTimeout(doReveal, REVEAL_AT - age));
     } else {
-      setReveal(true); // joined late — jump straight to the reveal
+      doReveal(); // joined late — jump straight to the reveal
     }
     drawTimers.current.push(
       setTimeout(() => {
         setRolling(false);
         setReveal(false);
+        rollingRef.current = false;
       }, DRAW_MS - age),
     );
   };
@@ -196,11 +230,12 @@ export default function BingoLivePage() {
         setCalled((data.called as number[]) ?? []);
 
         const ln = (data.last_number as number | null) ?? null;
-        setLast(ln);
-        if (ln != null && ln !== prevLast.current) {
-          prevLast.current = ln;
-          setFlash(true);
-          setTimeout(() => setFlash(false), 650);
+        // Advance the big spot only OUTSIDE a spin and only to a genuinely new
+        // ball. During a spin the draw reveals its own ball; once it ends the
+        // committed ball matches what we already revealed, so this no-ops rather
+        // than re-snapping the number (the old reveal glitch).
+        if (ln != null && !rollingRef.current && ln !== shownRef.current) {
+          showNumber(ln, true);
         }
 
         setWon(Array.isArray(data.won) ? (data.won as string[]) : []);
@@ -340,11 +375,6 @@ export default function BingoLivePage() {
     </div>
   );
 
-  // The current-number spot's contents: the tumbling die mid-draw, else the
-  // number. Everything else on the screen (board, prizes, counts) stays put —
-  // the draw never covers them (founder, 17 Dec 2026).
-  const spotNum = rolling ? (reveal ? drawN : null) : last;
-
   // ---- between-rounds takeover ------------------------------------------
 
   if (betweenRounds) {
@@ -455,6 +485,7 @@ export default function BingoLivePage() {
                   />
                 ) : (
                   <span
+                    key={shownN ?? "none"}
                     style={{
                       animation:
                         rolling && reveal
@@ -462,19 +493,24 @@ export default function BingoLivePage() {
                           : undefined,
                     }}
                   >
-                    {spotNum != null ? spotNum : "–"}
+                    {shownN != null ? shownN : "–"}
                   </span>
                 )}
               </div>
 
-              {spotNum != null && (
-                <div
-                  className="mt-3 font-display uppercase tracking-[0.3em]"
-                  style={{ color: PINK, fontSize: "clamp(1rem, 2vw, 1.8rem)", textShadow: GLOW_TEXT }}
-                >
-                  {letterFor(spotNum)}
-                </div>
-              )}
+              {/* Letter row — always rendered (fixed height) so revealing a ball
+                  never reflows the board below it. */}
+              <div
+                className="mt-3 flex items-center justify-center font-display uppercase tracking-[0.3em]"
+                style={{
+                  color: PINK,
+                  minHeight: "1.2em",
+                  fontSize: "clamp(1rem, 2vw, 1.8rem)",
+                  textShadow: GLOW_TEXT,
+                }}
+              >
+                {shownN != null ? letterFor(shownN) : ""}
+              </div>
 
               {!connected && (
                 <div className="mt-4 text-sm text-cream/40">Waiting for the caller…</div>
