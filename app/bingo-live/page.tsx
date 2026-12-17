@@ -382,14 +382,14 @@ export default function BingoLivePage() {
       <main className="flex min-h-screen flex-col items-center justify-center bg-black px-6 py-10 text-cream">
         <DiceKeyframes />
         <div className="mx-auto w-full max-w-5xl text-center">
-          <div
-            className="font-display uppercase leading-none tracking-wider"
-            style={{ color: PINK, fontSize: "clamp(1.8rem, 5vw, 4rem)", textShadow: GLOW_TEXT }}
-          >
+          <div className="text-xs font-bold uppercase tracking-[0.4em] text-cream/55 sm:text-sm">
             No Dice Bingo
           </div>
-          <div className="mt-2 text-xs font-bold uppercase tracking-[0.4em] text-cream/55 sm:text-sm">
-            Round complete
+          <div
+            className="mt-3 font-display uppercase leading-none tracking-wider"
+            style={{ color: PINK, fontSize: "clamp(2.6rem, 9vw, 8rem)", textShadow: GLOW_TEXT }}
+          >
+            Round won!
           </div>
 
           <div className="mt-8 text-sm font-bold uppercase tracking-[0.4em] text-cream/55 sm:text-lg">
