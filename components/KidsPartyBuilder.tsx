@@ -20,6 +20,9 @@ const SUPABASE_URL =
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 const ENQUIRY_FN_URL = `${SUPABASE_URL}/functions/v1/xmas-enquiry`;
 const PKG_FN_URL = `${SUPABASE_URL}/functions/v1/xmas-packages`;
+// The live On A Roll kitchen menu — so teenagers can order straight off it
+// (burgers etc). Same feed the /bar + /food pages use; prices come from the till.
+const MENU_FN_URL = `${SUPABASE_URL}/functions/v1/menu`;
 
 type Item = {
   id: string;
@@ -40,7 +43,7 @@ type Item = {
 const FALLBACK_GAMES: Item[] = [
   { id: "kids_games_pack", name: "Games pack", price: 8, desc: "Golf · pool · ping pong, parental supervision at all times" },
   { id: "kids_treasure", name: "Treasure hunt", price: 6, desc: "Around the venue, prizes for the winners" },
-  { id: "kids_karaoke", name: "Karaoke", price: 5 },
+  { id: "kids_badges", name: "Badge making", price: 5, desc: "Design & press your own pin badge to take home" },
   { id: "kids_face_paint", name: "Face painting", price: 7, desc: "Professional face painter" },
 ];
 const FALLBACK_DRINKS: Item[] = [
@@ -150,6 +153,8 @@ export default function KidsPartyBuilder() {
   const [games, setGames] = useState<Item[]>(FALLBACK_GAMES);
   const [drinks, setDrinks] = useState<Item[]>(FALLBACK_DRINKS);
   const [food, setFood] = useState<Item[]>(FALLBACK_FOOD);
+  // Live On A Roll kitchen items (burgers etc), appended under the party food.
+  const [rollFood, setRollFood] = useState<Item[]>([]);
   const [infoNotes, setInfoNotes] = useState<Item[]>(FALLBACK_NOTES);
   const [gamesLabel, setGamesLabel] = useState("Games");
   const [drinksLabel, setDrinksLabel] = useState("Drinks");
@@ -190,6 +195,40 @@ export default function KidsPartyBuilder() {
         if (data?.categories?.games?.label) setGamesLabel(String(data.categories.games.label));
         if (data?.categories?.drinks?.label) setDrinksLabel(String(data.categories.drinks.label));
         if (data?.categories?.food?.label) setFoodLabel(String(data.categories.food.label));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Pull the live On A Roll food menu so teenagers can order off it (burgers
+  // etc). Each non-archived, priced kitchen item becomes a selectable food
+  // add-on, priced from the till (sell_pence → pounds).
+  useEffect(() => {
+    let cancelled = false;
+    fetch(MENU_FN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "getMenu" }),
+    })
+      .then((r) => r.json())
+      .then((j) => {
+        if (cancelled) return;
+        const sections: any[] = Array.isArray(j?.sections) ? j.sections : [];
+        const items: Item[] = [];
+        const seen = new Set<string>();
+        for (const s of sections) {
+          if (!s || s.archived) continue;
+          for (const it of (Array.isArray(s.items) ? s.items : [])) {
+            if (!it || it.archived || !it.name) continue;
+            const price = Math.round(num(it.sell_pence)) / 100;
+            if (!(price > 0)) continue;
+            const id = `roll_${String(it.id ?? it.name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            items.push({ id, name: String(it.name), price, desc: it.desc || "" });
+          }
+        }
+        setRollFood(items);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -249,7 +288,7 @@ export default function KidsPartyBuilder() {
     setHeadcount(String(Math.max(0, n)));
   }
 
-  const allItems = useMemo(() => [...games, ...drinks, ...food], [games, drinks, food]);
+  const allItems = useMemo(() => [...games, ...drinks, ...food, ...rollFood], [games, drinks, food, rollFood]);
   const heads = Math.max(0, parseInt(headcount || "0", 10) || 0);
   const perHead = useMemo(() => {
     let sum = 0;
@@ -443,6 +482,9 @@ export default function KidsPartyBuilder() {
             disabledIds={drinks.some((d) => d.exclusive && selected.has(d.id)) ? drinks.filter((i) => i.qty).map((i) => i.id) : []}
             onToggle={(id) => toggleItem(drinks, id)} qty={qty} onQty={(id, d) => changeQty(drinks, id, d)} />
           <ItemGroup label={foodLabel} items={food} selected={selected} disabledIds={[]} onToggle={(id) => toggleItem(food, id)} qty={qty} onQty={(id, d) => changeQty(food, id, d)} />
+          {rollFood.length > 0 && (
+            <ItemGroup label="Off the On A Roll menu" items={rollFood} selected={selected} disabledIds={[]} onToggle={(id) => toggleItem(rollFood, id)} qty={qty} onQty={(id, d) => changeQty(rollFood, id, d)} />
+          )}
           {infoNotes.length > 0 && (
             <div className="flex flex-wrap justify-center gap-2">
               {infoNotes.map((nItem) => (

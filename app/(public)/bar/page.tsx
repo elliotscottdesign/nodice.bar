@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import PageHero from "@/components/PageHero";
 import { useContent } from "@/lib/content";
-import { loadBarMenu, type BarMenu, type MenuSection } from "@/lib/db/barMenu";
+import { loadBarMenu, loadXmasMenu, type BarMenu, type MenuSection } from "@/lib/db/barMenu";
 
 // /bar — the LIVE A4 menu (founder 29 Oct 2026). Nothing is uploaded any more:
 // the drinks come from the till (via the public drinks-menu feed), the food
@@ -24,6 +25,7 @@ export default function BarPage() {
   );
 
   const [menu, setMenu] = useState<BarMenu | null>(null);
+  const [xmas, setXmas] = useState<MenuSection[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -37,6 +39,14 @@ export default function BarPage() {
       .catch(() => {
         if (alive) setLoading(false);
       });
+    // The festive menu rides along under the kitchen (founder 14 Dec 2026) —
+    // same live Xmas doc the /xmas page shows. Loaded separately so a quiet
+    // Christmas feed never holds up the drinks + food.
+    loadXmasMenu()
+      .then((s) => {
+        if (alive) setXmas(s);
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -83,8 +93,30 @@ export default function BarPage() {
               {menu.food.length > 0 && (
                 <>
                   <MenuHeading>Kitchen · On A Roll</MenuHeading>
+                  <p className="-mt-4 mb-6 text-sm text-cream/60">
+                    <Link href="/food" className="underline hover:text-cream">
+                      See the full food menu →
+                    </Link>
+                  </p>
                   <div className="gap-x-10 sm:columns-2 [&>*]:mb-8 [&>*]:break-inside-avoid">
                     {menu.food.map((s) => (
+                      <SectionBlock key={s.id} section={s} />
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* CHRISTMAS — the festive packages + sharing plates, same style */}
+              {xmas.length > 0 && (
+                <>
+                  <MenuHeading>🎄 Christmas · Party Menu</MenuHeading>
+                  <p className="-mt-4 mb-6 text-sm text-cream/60">
+                    <Link href="/xmas" className="underline hover:text-cream">
+                      See the full Christmas menu & book a party →
+                    </Link>
+                  </p>
+                  <div className="gap-x-10 sm:columns-2 [&>*]:mb-8 [&>*]:break-inside-avoid">
+                    {xmas.map((s) => (
                       <SectionBlock key={s.id} section={s} />
                     ))}
                   </div>

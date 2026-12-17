@@ -166,9 +166,15 @@ async function adminEmail(accessToken: unknown): Promise<string | null> {
 }
 
 // ── live sales for one event (union of both entry tables) ───────────────────
-type Buyer = { name: string; qty: number; amountPence: number | null; status: string; at: string };
+type Buyer = {
+  name: string; qty: number; amountPence: number | null; status: string; at: string;
+  redeemed: boolean; redeemedAt: string | null; email?: string; phone?: string;
+};
 
-async function eventDashboard(eventId: string) {
+// withContact=true adds buyer email/phone — used only by the DJ portal (djSales),
+// where the DJ runs the night's guest list; the public /promoter portal never
+// gets buyer PII.
+async function eventDashboard(eventId: string, withContact = false) {
   const { data: ev } = await db
     .from("events")
     .select("id, name, description, event_date, start_time, end_time, poster_url, category, subcategory, max_attendees, registration_open, bookable, requires_ticket, external_link")
@@ -197,7 +203,7 @@ async function eventDashboard(eventId: string) {
   // Events-platform entries (on-site /event?o= checkout).
   const { data: ee } = await db
     .from("event_entries")
-    .select("attendee_name, team_name, quantity, amount_paid_pence, status, created_at, paid_at")
+    .select("attendee_name, attendee_email, attendee_phone, team_name, quantity, amount_paid_pence, status, created_at, paid_at, redeemed, redeemed_at")
     .eq("event_id", eventId);
   for (const r of ee || []) {
     buyers.push({
@@ -206,6 +212,10 @@ async function eventDashboard(eventId: string) {
       amountPence: r.amount_paid_pence ?? null,
       status: r.status,
       at: r.paid_at || r.created_at,
+      redeemed: !!r.redeemed,
+      redeemedAt: r.redeemed_at ?? null,
+      email: r.attendee_email || "",
+      phone: r.attendee_phone || "",
     });
   }
 
@@ -222,6 +232,8 @@ async function eventDashboard(eventId: string) {
       amountPence: pricePence != null ? pricePence * qty : null,
       status: r.status,
       at: r.paid_at || r.created_at,
+      redeemed: false,
+      redeemedAt: null,
     });
   }
 
@@ -231,6 +243,9 @@ async function eventDashboard(eventId: string) {
   const isPending = (s: string) => s === "pending_payment" || s === "pending";
   const soldTickets = buyers.filter((b) => isPaid(b.status)).reduce((n, b) => n + b.qty, 0);
   const pendingTickets = buyers.filter((b) => isPending(b.status)).reduce((n, b) => n + b.qty, 0);
+  // Redeemed = coupons actually used at the bar (the till flips event_entries.redeemed).
+  // Only paid, redeemed entries count — the DJ's fee is credited per redeemed deal.
+  const redeemedTickets = buyers.filter((b) => isPaid(b.status) && b.redeemed).reduce((n, b) => n + b.qty, 0);
   const revenuePence = buyers
     .filter((b) => isPaid(b.status))
     .reduce((n, b) => n + (b.amountPence ?? (pricePence != null ? pricePence * b.qty : 0)), 0);
@@ -260,10 +275,15 @@ async function eventDashboard(eventId: string) {
     pricePence,
     soldTickets,
     pendingTickets,
+    redeemedTickets,
     revenuePence,
-    // Only name / qty / time / status reach the promoter — buyer email & phone
-    // are customer PII and stay with the venue.
-    buyers: buyers.map((b) => ({ name: b.name, qty: b.qty, status: b.status, at: b.at })),
+    // Name / qty / time / status / redeemed reach every promoter; buyer email &
+    // phone are added only for the DJ portal (withContact) to run the guest list.
+    buyers: buyers.map((b) => ({
+      name: b.name, qty: b.qty, status: b.status, at: b.at,
+      redeemed: b.redeemed, redeemedAt: b.redeemedAt,
+      ...(withContact ? { email: b.email || "", phone: b.phone || "" } : {}),
+    })),
     notes: (notes || []).map((n) => ({
       id: n.id,
       author: n.author,
@@ -275,7 +295,7 @@ async function eventDashboard(eventId: string) {
 }
 
 // The full payload a logged-in promoter sees: their profile + every event.
-async function promoterPayload(email: string) {
+async function promoterPayload(email: string, withContact = false) {
   const { data: links } = await db
     .from("event_promoters")
     .select("event_id")
@@ -283,7 +303,7 @@ async function promoterPayload(email: string) {
   const ids = (links || []).map((l) => l.event_id);
   const events = [];
   for (const id of ids) {
-    const d = await eventDashboard(id);
+    const d = await eventDashboard(id, withContact);
     if (d) events.push(d);
   }
   // Soonest upcoming first; past events sink to the bottom.
@@ -326,6 +346,52 @@ async function sendWelcome(email: string, name: string | null, token: string, pa
         reply_to: FROM_EMAIL,
         to: [email],
         subject: "Your No Dice promoter login",
+        html,
+      }),
+    });
+    if (!res.ok) return { sent: false, reason: `Resend ${res.status}` };
+    return { sent: true };
+  } catch (e) {
+    return { sent: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const HUB = "https://team.nodice.bar";
+
+// Invite a DJ promoter to watch their Early Bird Deal sales in their OWN DJ
+// portal (Ticket sales tab), CC the founder so he sees it went out and can
+// click through himself. Fired once when the deal goes live.
+async function sendDealInvite(
+  djEmail: string, djName: string | null, djToken: string,
+  eventName: string | null, eventDate: string | null,
+) {
+  if (!RESEND_API_KEY) return { sent: false, reason: "RESEND_API_KEY not configured" };
+  const link = `${HUB}/dj?t=${djToken}`;
+  const who = djName ? djName.split(" ")[0] : "there";
+  const night = eventName || "your night";
+  const when = (() => {
+    try { return new Date(`${eventDate}T00:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }); }
+    catch { return ""; }
+  })();
+  const html = `
+    <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1a1a1a">
+      <h1 style="font-family:'Bebas Neue',Arial,sans-serif;letter-spacing:.02em;font-size:30px;margin:0 0 4px">NO DICE · ${night.toUpperCase()}</h1>
+      <p style="margin:0 0 16px;color:#555">${when ? when + " · " : ""}London Fields, Hackney</p>
+      <p style="margin:0 0 14px">Hi ${who} — your Early Bird Deal is live. Watch your deal sales come in live, see who's bought and who's arrived, and grab your ticket link, all from your DJ portal.</p>
+      <p style="margin:0 0 18px"><a href="${link}" style="background:#da1b33;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700;display:inline-block">Open my portal → Ticket sales</a></p>
+      <p style="margin:0 0 6px;color:#555;font-size:13px">Your private link: <a href="${link}">${link}</a> — open the <strong>Ticket sales</strong> tab.</p>
+      <p style="margin:18px 0 0;color:#888;font-size:12px">No Dice, Arch 407, Mentmore Terrace, London Fields, E8 3PH</p>
+    </div>`;
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        from: `No Dice <${FROM_EMAIL}>`,
+        reply_to: FROM_EMAIL,
+        to: [djEmail],
+        cc: ["elliot@nodice.bar"],
+        subject: `Watch your ${night} deal sales live`,
         html,
       }),
     });
@@ -449,8 +515,48 @@ Deno.serve(async (req) => {
       if (!dj) return json({ error: "Unknown DJ token" }, { status: 401 });
       const email = norm(dj.email);
       if (!email) return json({ events: [] }); // DJ has no email on file yet
-      const events = await promoterPayload(email);
+      // withContact: the DJ runs their own-ticket night's guest list, so they
+      // get buyer name/email/phone + redeemed status for each deal.
+      const events = await promoterPayload(email, true);
       return json({ events });
+    }
+
+    // ── DJ DEAL: email the promoter their DJ-portal link + CC the founder ────
+    // Fired once (by the deal-publish step) when an Early Bird Deal goes live.
+    // Authed by an admin session OR the shared SEND_SECRET (server-to-server).
+    // Idempotent per (event, promoter) via event_promoters.deal_invite_sent_at.
+    if (action === "dealInvite") {
+      const who = await adminEmail(body.accessToken);
+      const bySecret = !!SEND_SECRET && body.secret === SEND_SECRET;
+      if (!who && !bySecret) return json({ error: "Not authorised." }, { status: 401 });
+      const eventId = String(body.event_id ?? "");
+      if (!UUID_RE.test(eventId)) return json({ error: "Bad event id." }, { status: 400 });
+      const force = !!body.force;
+
+      const { data: ev } = await db.from("events").select("name, event_date").eq("id", eventId).maybeSingle();
+      const { data: links } = await db
+        .from("event_promoters")
+        .select("promoter_email, deal_invite_sent_at")
+        .eq("event_id", eventId);
+
+      const results: Array<Record<string, unknown>> = [];
+      for (const l of links || []) {
+        const pe = norm(l.promoter_email);
+        if (l.deal_invite_sent_at && !force) { results.push({ email: pe, skipped: "already sent" }); continue; }
+        // Find the DJ by email (case-insensitive; promoter_email is lower-cased).
+        const { data: djRows } = await db
+          .from("djs").select("token, email, dj_name, real_name").ilike("email", pe);
+        const dj = (djRows || []).find((d: any) => String(d.email || "").toLowerCase() === pe) || (djRows || [])[0];
+        if (!dj || !dj.token) { results.push({ email: pe, skipped: "no DJ profile/token" }); continue; }
+        const mail = await sendDealInvite(dj.email, dj.dj_name || dj.real_name, dj.token, ev?.name ?? null, ev?.event_date ?? null);
+        if (mail.sent) {
+          await db.from("event_promoters")
+            .update({ deal_invite_sent_at: new Date().toISOString() })
+            .eq("event_id", eventId).eq("promoter_email", l.promoter_email);
+        }
+        results.push({ email: pe, sent: mail.sent, error: mail.sent ? null : mail.reason });
+      }
+      return json({ ok: true, results });
     }
 
     // ── ADMIN: assign/update a promoter on an event (from the events builder)─

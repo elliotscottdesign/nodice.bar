@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { confirmDialog, alertDialog } from "@/lib/dialog";
 import { AdminCard } from "@/components/admin/AdminCard";
 import { Hint } from "@/components/admin/InfoMode";
@@ -20,10 +20,18 @@ import {
 } from "@/lib/db/barReservations";
 import { loadEnquiryIdsByBookingIds } from "@/lib/db/enquiries";
 import { supabase } from "@/lib/supabase";
+import RefundControls from "@/components/admin/RefundControls";
+import DepositControl from "@/components/admin/DepositControl";
+import {
+  loadRefundsFor,
+  refundedPence,
+  type BookingRefund,
+} from "@/lib/db/refunds";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
 import PosterDownloads from "@/components/admin/PosterDownloads";
 import PayStatusChip from "@/components/admin/PayStatusChip";
 import EnquiryLink from "@/components/admin/EnquiryLink";
+import ArrivedHeadcount from "@/components/admin/ArrivedHeadcount";
 import Notice from "@/components/Notice";
 
 const STRIPE_PAYMENT_URL = (pi: string) =>
@@ -121,6 +129,21 @@ function formatTime(hhmm: string): string {
   return `${h12}${m === 0 ? "" : `:${String(m).padStart(2, "0")}`}${ampm}`;
 }
 
+// Fri/Sat "Book a Base": 5 bases, each a table pair (Base N = tables 2N-1 & 2N).
+// Stored on bar_reservations.base_numbers (smallint[]); the till reads + writes
+// the SAME column, so an assignment here shows on every till and vice-versa.
+function baseNumsOf(r: UnifiedReservation): number[] {
+  const raw = (r as unknown as { base_numbers?: unknown }).base_numbers;
+  return Array.isArray(raw)
+    ? [...new Set(raw.map((n) => Math.round(Number(n))).filter((n) => n >= 1 && n <= 5))].sort((a, b) => a - b)
+    : [];
+}
+function isBaseNight(iso: string): boolean {
+  const d = new Date(`${iso}T00:00:00Z`).getUTCDay();
+  return d === 5 || d === 6; // Fri or Sat
+}
+const baseTablesLabel = (n: number) => `T${n * 2 - 1}&${n * 2}`;
+
 export default function BarReservationsClient({
   kindFilter = "all",
 }: {
@@ -137,6 +160,7 @@ export default function BarReservationsClient({
   // show a "View enquiry" link back to the comms thread). Batched reverse
   // lookup per load; empty when a booking has no enquiry.
   const [enquiryLinks, setEnquiryLinks] = useState<Record<string, string>>({});
+  const [refunds, setRefunds] = useState<Map<string, BookingRefund[]>>(new Map());
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -151,6 +175,18 @@ export default function BarReservationsClient({
   const [jumpDate, setJumpDate] = useState("");
   // Inline-edit state — only one row open at a time.
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The inline edit form opens BELOW a long booking card (past the arrived
+  // panel, action row and any pool/extras panels), so without this it lands
+  // off-screen and the office thinks "Edit" did nothing. Smooth-scroll it
+  // into view on open — the repo's click-to-reveal → auto-scroll rule.
+  const editRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!editingId) return;
+    const id = requestAnimationFrame(() => {
+      editRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [editingId]);
   // Invitation maker — which booking's invitation panel is open (one at a time).
   const [invId, setInvId] = useState<string | null>(null);
   // Add-pool-time state (office pool add-on on a table booking). One form
@@ -164,13 +200,23 @@ export default function BarReservationsClient({
     amount: string; // pounds, as typed
     email: boolean;
   } | null>(null);
-  // Tracks whether the office hand-edited the fee — once touched we stop
-  // auto-overwriting it when they change the date / time / duration.
-  const [poolAmountTouched, setPoolAmountTouched] = useState(false);
   // Transient per-row note ("Pool time added — link copied", etc.).
   const [poolMsg, setPoolMsg] = useState<{ id: string; text: string } | null>(
     null,
   );
+  // Golf-ticket + token-pack extras added to an existing booking — the office
+  // add-on that mirrors "Add pool time" but for 🏌️ golf + 🪙 tokens. One form
+  // open at a time; rates pre-fill from booking_addon_rates (fallback 700/400).
+  const [extrasFormId, setExtrasFormId] = useState<string | null>(null);
+  const [extrasForm, setExtrasForm] = useState<{
+    golfQty: string;
+    golfPrice: string; // £ per ticket, as typed
+    tokenPacks: string;
+    tokenPrice: string; // £ per pack of 5, as typed
+    email: boolean;
+  } | null>(null);
+  const [golfRatePence, setGolfRatePence] = useState(700);
+  const [tokenRatePence, setTokenRatePence] = useState(400);
   // Number fields kept as strings so the founder can clear the box
   // and type a new value — a raw number state coerces empty back to
   // the default the instant the input goes blank.
@@ -215,6 +261,12 @@ export default function BarReservationsClient({
       } catch {
         setEnquiryLinks({});
       }
+      // Refund history for these bookings — optional (no badges on failure).
+      try {
+        setRefunds(await loadRefundsFor("bar_reservations", data.map((r) => r.id)));
+      } catch {
+        setRefunds(new Map());
+      }
     } catch (e) {
       setErr(describe(e, "Failed to load reservations"));
     } finally {
@@ -234,6 +286,18 @@ export default function BarReservationsClient({
       .eq("product_id", "pool")
       .then(({ data }) => {
         if (data) setPriceWindows(data as PriceWindow[]);
+      });
+    // Golf + token add-on unit prices (edit per-booking). Fail-open to the
+    // till rates (golf £7, token pack £4) if the config row can't be read.
+    supabase()
+      .from("booking_addon_rates")
+      .select("id,unit_pence")
+      .in("id", ["golf", "token_pack"])
+      .then(({ data }) => {
+        for (const row of (data ?? []) as { id: string; unit_pence: number }[]) {
+          if (row.id === "golf") setGolfRatePence(row.unit_pence);
+          if (row.id === "token_pack") setTokenRatePence(row.unit_pence);
+        }
       });
   }, []);
 
@@ -255,7 +319,6 @@ export default function BarReservationsClient({
     const date = r.reservation_date;
     const time = (r.start_time ?? "19:00").slice(0, 5);
     const duration = "60";
-    setPoolAmountTouched(false);
     setPoolForm({
       date,
       time,
@@ -265,18 +328,16 @@ export default function BarReservationsClient({
     });
     setPoolFormId(r.id);
   }
-  // Recompute the auto fee when date/time/duration change, unless the
-  // office has hand-edited the amount.
+  // The pool fee is LOCKED to the config rate — always recompute it from
+  // date/time/duration; it's never hand-editable (no mis-key possible).
   function updatePoolField(
     patch: Partial<{ date: string; time: string; duration: string; amount: string; email: boolean }>,
   ) {
     setPoolForm((f) => {
       if (!f) return f;
       const next = { ...f, ...patch };
-      if (!poolAmountTouched && !("amount" in patch)) {
-        const mins = parseInt(next.duration, 10);
-        next.amount = poundsFromEstimate(next.date, next.time, mins || 0);
-      }
+      const mins = parseInt(next.duration, 10);
+      next.amount = poundsFromEstimate(next.date, next.time, mins || 0);
       return next;
     });
   }
@@ -356,6 +417,146 @@ export default function BarReservationsClient({
       setBusyId(null);
     }
   }
+
+  // ─── Add golf tickets + tokens (office extras add-on) ───────────────
+  // Mirrors Add pool time but for 🏌️ golf + 🪙 tokens: no slot booked, just
+  // paid extras on this booking via the same pool-addon fn (one pay link).
+  function openExtrasForm(r: UnifiedReservation) {
+    if (extrasFormId === r.id) {
+      setExtrasFormId(null);
+      setExtrasForm(null);
+      return;
+    }
+    setPoolFormId(null); // only one add form open at a time
+    setPoolForm(null);
+    setExtrasForm({
+      golfQty: "",
+      golfPrice: (golfRatePence / 100).toFixed(2),
+      tokenPacks: "",
+      tokenPrice: (tokenRatePence / 100).toFixed(2),
+      email: false,
+    });
+    setExtrasFormId(r.id);
+  }
+
+  async function submitExtras(r: UnifiedReservation) {
+    if (!extrasForm) return;
+    const golfQty = Math.max(0, parseInt(extrasForm.golfQty, 10) || 0);
+    const tokenPacks = Math.max(0, parseInt(extrasForm.tokenPacks, 10) || 0);
+    if (golfQty <= 0 && tokenPacks <= 0) {
+      setErr("Add at least one golf ticket or token pack.");
+      return;
+    }
+    const golfUnit = Math.round((parseFloat(extrasForm.golfPrice) || 0) * 100);
+    const tokenUnit = Math.round((parseFloat(extrasForm.tokenPrice) || 0) * 100);
+    setBusyId(r.id);
+    setErr("");
+    setPoolMsg(null);
+    try {
+      const payload: {
+        parent_reservation_id: string;
+        golf?: { qty: number; unit_pence?: number };
+        tokens?: { packs: number; unit_pence?: number };
+      } = { parent_reservation_id: r.id };
+      if (golfQty > 0)
+        payload.golf = { qty: golfQty, ...(golfUnit > 0 ? { unit_pence: golfUnit } : {}) };
+      if (tokenPacks > 0)
+        payload.tokens = {
+          packs: tokenPacks,
+          ...(tokenUnit > 0 ? { unit_pence: tokenUnit } : {}),
+        };
+      const res = await fetch(POOL_ADDON_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      const payUrl: string | undefined = json?.pay_url;
+      let emailNote = "";
+      if (extrasForm.email && looksLikeRealEmail(r.email) && payUrl) {
+        try {
+          const em = await fetch(SEND_CONFIRMATION_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+            },
+            body: JSON.stringify({ reservation_id: r.id, include_notes: false }),
+          });
+          emailNote = em.ok
+            ? " Pay link emailed to the customer."
+            : ` (Email failed: HTTP ${em.status}.)`;
+        } catch (e) {
+          emailNote = ` (Email errored: ${describe(e, "network problem")})`;
+        }
+      } else if (extrasForm.email) {
+        emailNote = " (No email — the address looks like a placeholder.)";
+      }
+      if (payUrl) {
+        try {
+          await navigator.clipboard.writeText(payUrl);
+        } catch {
+          /* clipboard may be blocked — the link still shows on the card */
+        }
+      }
+      const added = [
+        golfQty > 0 ? `${golfQty} golf` : "",
+        tokenPacks > 0 ? `${tokenPacks} token pack${tokenPacks === 1 ? "" : "s"}` : "",
+      ]
+        .filter(Boolean)
+        .join(" + ");
+      setExtrasFormId(null);
+      setExtrasForm(null);
+      setPoolMsg({
+        id: r.id,
+        text: `Added ${added} — pay link ready${payUrl ? " (copied to clipboard)" : ""}.${emailNote}`,
+      });
+      await reload();
+    } catch (e) {
+      setErr(describe(e, "Failed to add golf / tokens"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // Roll every still-unpaid extra on this booking into ONE combined pay link,
+  // without adding anything new. Repairs a booking split across two old links
+  // (pool on its own link + golf/tokens on another) — the pool-addon fn sweeps
+  // them together, clears the stale links, and deactivates the previous one.
+  async function recombineExtras(r: UnifiedReservation) {
+    setBusyId(r.id);
+    setErr("");
+    setPoolMsg(null);
+    try {
+      const res = await fetch(POOL_ADDON_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        },
+        body: JSON.stringify({ parent_reservation_id: r.id, recombine: true }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      setPoolMsg({
+        id: r.id,
+        text: `Combined into one pay link.${json?.warning ? ` Note: ${json.warning}` : ""}`,
+      });
+      await reload();
+    } catch (e) {
+      setErr(describe(e, "Failed to combine the extras into one link"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function emailPayLink(r: UnifiedReservation) {
     setBusyId(r.id);
     setErr("");
@@ -377,6 +578,40 @@ export default function BarReservationsClient({
     } finally {
       setBusyId(null);
     }
+  }
+
+  // 🪑 Fri/Sat "Book a Base": set this booking's base(s) and persist to the
+  // shared bar_reservations.base_numbers column. Optimistic; reverts on error.
+  async function setRowBases(r: UnifiedReservation, next: number[]) {
+    const cur = baseNumsOf(r);
+    const value: number[] | null = next.length ? next : null;
+    setBusyId(r.id);
+    setErr("");
+    setRows((rs) =>
+      rs.map((x) => (x.id === r.id ? ({ ...x, base_numbers: value } as UnifiedReservation) : x)),
+    );
+    const { error } = await supabase()
+      .from("bar_reservations")
+      .update({ base_numbers: value })
+      .eq("id", r.id);
+    setBusyId(null);
+    if (error) {
+      setRows((rs) =>
+        rs.map((x) =>
+          x.id === r.id
+            ? ({ ...x, base_numbers: cur.length ? cur : null } as UnifiedReservation)
+            : x,
+        ),
+      );
+      setErr(describe(error, "Couldn't save the base. Try again."));
+    }
+  }
+  function toggleBase(r: UnifiedReservation, n: number) {
+    const cur = baseNumsOf(r);
+    const next = cur.includes(n)
+      ? cur.filter((x) => x !== n)
+      : (cur.length >= 2 ? [...cur.slice(1), n] : [...cur, n]).sort((a, b) => a - b);
+    void setRowBases(r, next);
   }
 
   async function setStatus(
@@ -667,7 +902,18 @@ export default function BarReservationsClient({
         </AdminCard>
       ) : (
         <div className="space-y-3">
-          {filtered.map((r) => (
+          {filtered.map((r) => {
+            // Per-row extras state. The ONE combined pay link on the parent
+            // (extras_pay_url) is the source of truth for pool + golf + tokens.
+            const addon = r.pool_addon ?? null;
+            const hasGolf = (r.golf_qty ?? 0) > 0;
+            const hasTokens = (r.token_packs ?? 0) > 0;
+            const unified = !!r.extras_pay_url; // combined link on the parent
+            const poolOnLegacyLink = !!addon?.pool_pay_url; // child's own live link
+            const splitLinks = unified && poolOnLegacyLink; // two links → combine
+            const legacyPoolOnly = !unified && !!addon; // old pool-only add
+            const showExtras = unified || hasGolf || hasTokens;
+            return (
             <article
               key={r.id}
               className="rounded-2xl border border-cream/10 bg-ink/40 p-5"
@@ -754,6 +1000,69 @@ export default function BarReservationsClient({
                 )}
               </div>
 
+              {r.kind === "table" && r.status !== "cancelled" && isBaseNight(r.reservation_date) && (() => {
+                const mine = baseNumsOf(r);
+                const takenElsewhere = new Map<number, string>();
+                for (const o of rows) {
+                  if (o.id === r.id || o.kind !== "table" || o.status === "cancelled") continue;
+                  if (o.reservation_date !== r.reservation_date) continue;
+                  for (const n of baseNumsOf(o)) if (!takenElsewhere.has(n)) takenElsewhere.set(n, o.name);
+                }
+                const clash = mine.filter((n) => takenElsewhere.has(n));
+                return (
+                  <div className="mt-4 border-t border-cream/10 pt-4">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cream/45">
+                      🪑 Base — Fri/Sat · pick 1 or 2
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {[1, 2, 3, 4, 5].map((n) => {
+                        const sel = mine.includes(n);
+                        const taken = takenElsewhere.get(n);
+                        return (
+                          <button
+                            key={n}
+                            disabled={busyId === r.id}
+                            onClick={() => toggleBase(r, n)}
+                            title={taken ? `Also on ${taken}'s booking` : ""}
+                            className={`rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition disabled:opacity-50 ${
+                              sel
+                                ? "bg-plonkYellow text-ink"
+                                : taken
+                                  ? "border border-plonkPink/50 text-plonkPink hover:bg-plonkPink/5"
+                                  : "border border-cream/15 text-cream/75 hover:bg-cream/5"
+                            }`}
+                          >
+                            Base {n} <span className="opacity-60">· {baseTablesLabel(n)}</span>
+                          </button>
+                        );
+                      })}
+                      {mine.length > 0 && (
+                        <button
+                          disabled={busyId === r.id}
+                          onClick={() => void setRowBases(r, [])}
+                          className="rounded-full border border-cream/15 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/55 transition hover:bg-cream/5 disabled:opacity-50"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {mine.length === 0 ? (
+                      <p className="mt-1.5 text-xs text-amber-300">No base assigned yet.</p>
+                    ) : (
+                      <p className="mt-1.5 text-xs text-cream/60">
+                        {mine.length === 1 ? `On Base ${mine[0]}` : `On Bases ${mine.join(" & ")}`} · tables{" "}
+                        {mine.flatMap((n) => [n * 2 - 1, n * 2]).join(", ")}
+                      </p>
+                    )}
+                    {clash.length > 0 && (
+                      <p className="mt-1 text-xs font-semibold text-plonkPink">
+                        ⚠ Base {clash.join(" & ")} also on {clash.map((n) => takenElsewhere.get(n)).join(", ")} — double-booked.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="mt-4 grid gap-3 border-t border-cream/10 pt-4 sm:grid-cols-2">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cream/45">
@@ -782,6 +1091,20 @@ export default function BarReservationsClient({
                 )}
               </div>
 
+              {/* Arrived headcount — on the night, how many of the party
+                  actually turned up. Open all evening, locked at end of night
+                  (manager's discretion). Hidden for cancelled bookings. */}
+              {r.status !== "cancelled" && (
+                <div className="mt-4 rounded-xl border border-cream/10 bg-ink/30 p-3">
+                  <ArrivedHeadcount
+                    reservationId={r.id}
+                    partySize={r.party_size}
+                    initialCount={r.arrived_count ?? null}
+                    initialLockedAt={r.arrived_locked_at ?? null}
+                  />
+                </div>
+              )}
+
               {/* Secondary action row — Edit + Refund. Shown beneath the
                   contact panel so the primary Confirm/Cancel actions
                   stay top-right. Refund opens Stripe in a new tab
@@ -793,17 +1116,28 @@ export default function BarReservationsClient({
                   onClick={() =>
                     editingId === r.id ? cancelEdit() : startEdit(r)
                   }
-                  className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                  className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+                    editingId === r.id
+                      ? "border-cream/50 bg-cream/15 text-cream"
+                      : "border-cream/25 bg-cream/5 text-cream/75 hover:bg-cream/10"
+                  }`}
                 >
-                  {editingId === r.id ? "Close edit" : "Edit"}
+                  {editingId === r.id ? "Close edit" : "✏️ Edit booking"}
                 </button>
+                {/* No-show deposit — card-save link for this table booking.
+                    Online /book/table bookings save a card themselves; this
+                    is for office/CRM-created table bookings (type the heads,
+                    get a single-use link to send). */}
+                {r.kind === "table" && (
+                  <DepositControl r={r} onReload={reload} />
+                )}
                 {/* Add pool time — office pool add-on, only on real table
                     bookings (not pool rows). */}
                 {r.kind === "table" && (
                   <button
                     type="button"
                     onClick={() => openPoolForm(r)}
-                    className="rounded-full border border-plonkTeal/40 bg-plonkTeal/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/20"
+                    className="rounded-full border border-purple-500/45 bg-purple-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-purple-300 transition hover:bg-purple-500/20"
                   >
                     {poolFormId === r.id
                       ? "Close"
@@ -812,12 +1146,25 @@ export default function BarReservationsClient({
                       : "🎱 Add pool time"}
                   </button>
                 )}
+                {/* Add golf tickets + tokens — paid extras on this booking
+                    (one pay link, no slot booked), like Add pool time. */}
+                <button
+                  type="button"
+                  onClick={() => openExtrasForm(r)}
+                  className="rounded-full border border-orange-500/45 bg-orange-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-orange-300 transition hover:bg-orange-500/20"
+                >
+                  {extrasFormId === r.id
+                    ? "Close"
+                    : (r.golf_qty ?? 0) > 0 || (r.token_packs ?? 0) > 0
+                    ? "🏌️ Add more golf / tokens 🪙"
+                    : "🏌️ Add golf / tokens 🪙"}
+                </button>
                 {/* Invitation maker — build a branded party invitation for this
                     booking (birthday, etc.), kept on the booking. */}
                 <button
                   type="button"
                   onClick={() => setInvId(invId === r.id ? null : r.id)}
-                  className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                  className="rounded-full border border-fuchsia-500/45 bg-fuchsia-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-fuchsia-300 transition hover:bg-fuchsia-500/20"
                 >
                   {invId === r.id
                     ? "Close"
@@ -825,14 +1172,49 @@ export default function BarReservationsClient({
                     ? "🎟 Edit invitation"
                     : "🎟 Invitation maker"}
                 </button>
+                {/* Real in-app refund — booking fee and paid extras as
+                    separate lines, each editable (full or partial). Falls back
+                    to nothing when there's no card payment to refund. */}
+                <RefundControls
+                  sourceTable="bar_reservations"
+                  sourceId={r.id}
+                  who={r.name}
+                  lines={[
+                    ...(r.stripe_payment_intent_id && (r.amount_pence ?? 0) > 0
+                      ? [
+                          {
+                            line: "fee" as const,
+                            label: "Booking fee",
+                            paidPence: r.amount_pence ?? 0,
+                            refundedPence: refundedPence(refunds.get(r.id), "fee"),
+                          },
+                        ]
+                      : []),
+                    ...(r.extras_paid_at && (r.extras_total_pence ?? 0) > 0
+                      ? [
+                          {
+                            line: "extras" as const,
+                            label: "Extras (golf · tokens)",
+                            paidPence: r.extras_total_pence ?? 0,
+                            refundedPence: refundedPence(
+                              refunds.get(r.id),
+                              "extras",
+                            ),
+                          },
+                        ]
+                      : []),
+                  ]}
+                  onRefunded={reload}
+                />
                 {r.stripe_payment_intent_id && (
                   <a
                     href={STRIPE_PAYMENT_URL(r.stripe_payment_intent_id)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                    className="rounded-full border border-cream/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/55 transition hover:bg-cream/5"
+                    title="Open this payment in the Stripe dashboard"
                   >
-                    Refund in Stripe ↗
+                    Stripe ↗
                   </a>
                 )}
                 {/* Explicit PAID / UNPAID chip (founder 4 Nov 2026). Paid =
@@ -860,9 +1242,11 @@ export default function BarReservationsClient({
                 </div>
               )}
 
-              {/* Existing pool add-on on this table booking — one line, with
-                  pay status + the Stripe pay link. */}
-              {r.pool_addon && (
+              {/* LEGACY pool-only add (made before the single-link sweep):
+                  the pool had its own pay link on the child row and there's no
+                  combined parent link. Shown as its own panel. New adds all
+                  roll into the one "Extras on this booking" section below. */}
+              {legacyPoolOnly && addon && (
                 <div className="mt-4 rounded-2xl border border-plonkTeal/25 bg-plonkTeal/5 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-plonkTeal">
@@ -870,26 +1254,26 @@ export default function BarReservationsClient({
                     </p>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] ${
-                        r.pool_addon.status === "paid"
+                        addon.status === "paid"
                           ? "bg-plonkTeal/15 text-plonkTeal"
                           : "bg-amber-400/15 text-amber-300"
                       }`}
                     >
-                      {r.pool_addon.status === "paid" ? "Paid" : "Unpaid"}
+                      {addon.status === "paid" ? "Paid" : "Unpaid"}
                     </span>
                   </div>
                   <p className="mt-2 text-sm text-cream/85">
-                    {formatDate(r.pool_addon.reservation_date)} ·{" "}
-                    {formatTime(r.pool_addon.start_time)} ·{" "}
-                    {r.pool_addon.duration_minutes} min
-                    {r.pool_addon.amount_pence != null
-                      ? ` · £${(r.pool_addon.amount_pence / 100).toFixed(2)}`
+                    {formatDate(addon.reservation_date)} ·{" "}
+                    {formatTime(addon.start_time)} ·{" "}
+                    {addon.duration_minutes} min
+                    {addon.amount_pence != null
+                      ? ` · £${(addon.amount_pence / 100).toFixed(2)}`
                       : ""}
                   </p>
-                  {r.pool_addon.status !== "paid" && r.pool_addon.pool_pay_url && (
+                  {addon.status !== "paid" && addon.pool_pay_url && (
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <a
-                        href={r.pool_addon.pool_pay_url}
+                        href={addon.pool_pay_url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
@@ -901,11 +1285,11 @@ export default function BarReservationsClient({
                         onClick={async () => {
                           try {
                             await navigator.clipboard.writeText(
-                              r.pool_addon!.pool_pay_url!,
+                              addon.pool_pay_url!,
                             );
                             setPoolMsg({ id: r.id, text: "Pay link copied to clipboard." });
                           } catch {
-                            setPoolMsg({ id: r.id, text: r.pool_addon!.pool_pay_url! });
+                            setPoolMsg({ id: r.id, text: addon.pool_pay_url! });
                           }
                         }}
                         className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
@@ -923,6 +1307,150 @@ export default function BarReservationsClient({
                         </button>
                       )}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* ONE "Extras on this booking" section — pool + golf + tokens
+                  all on a single combined pay link (extras_pay_url). Never two
+                  sections, never two links. A booking still split across two
+                  old links shows a "Combine into one link" button instead. */}
+              {showExtras && (
+                <div className="mt-4 rounded-2xl border border-plonkYellow/25 bg-plonkYellow/5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-plonkYellow">
+                      Extras on this booking
+                    </p>
+                    {!splitLinks && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] ${
+                          r.extras_paid_at
+                            ? "bg-plonkTeal/15 text-plonkTeal"
+                            : "bg-amber-400/15 text-amber-300"
+                        }`}
+                      >
+                        {r.extras_paid_at ? "Paid" : "Unpaid"}
+                      </span>
+                    )}
+                  </div>
+                  <ul className="mt-2 space-y-1 text-sm text-cream/85">
+                    {addon && (
+                      <li className="flex justify-between gap-3">
+                        <span>
+                          🎱 Pool · {formatDate(addon.reservation_date)}{" "}
+                          {formatTime(addon.start_time)} ·{" "}
+                          {addon.duration_minutes} min
+                        </span>
+                        <span className="font-semibold">
+                          £{((addon.amount_pence ?? 0) / 100).toFixed(2)}
+                        </span>
+                      </li>
+                    )}
+                    {hasGolf && (
+                      <li className="flex justify-between gap-3">
+                        <span>
+                          🏌️ Golf · {r.golf_qty} ticket
+                          {r.golf_qty === 1 ? "" : "s"}
+                        </span>
+                        <span className="font-semibold">
+                          £
+                          {(
+                            ((r.golf_qty ?? 0) * (r.golf_unit_pence ?? 0)) /
+                            100
+                          ).toFixed(2)}
+                        </span>
+                      </li>
+                    )}
+                    {hasTokens && (
+                      <li className="flex justify-between gap-3">
+                        <span>
+                          🪙 Tokens · {r.token_packs} pack
+                          {r.token_packs === 1 ? "" : "s"} of 5
+                        </span>
+                        <span className="font-semibold">
+                          £
+                          {(
+                            ((r.token_packs ?? 0) * (r.token_unit_pence ?? 0)) /
+                            100
+                          ).toFixed(2)}
+                        </span>
+                      </li>
+                    )}
+                  </ul>
+                  {splitLinks ? (
+                    // Two live links (pool on its own, golf/tokens on another).
+                    // Don't show a combined total/pay button — it'd be wrong.
+                    // One click rolls everything into a single link.
+                    <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3">
+                      <p className="text-xs text-amber-200">
+                        These extras are on two separate pay links right now.
+                        Combine them into one link before you send it.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() => recombineExtras(r)}
+                        className="mt-2 rounded-full bg-plonkTeal px-4 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90 disabled:opacity-50"
+                      >
+                        {busyId === r.id ? "Combining…" : "Combine into one pay link"}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {r.extras_total_pence != null && (
+                        <p className="mt-2 border-t border-cream/10 pt-2 text-sm text-cream/85">
+                          Total:{" "}
+                          <span className="font-bold">
+                            £{(r.extras_total_pence / 100).toFixed(2)}
+                          </span>
+                          <span className="text-cream/55">
+                            {" "}
+                            — one link covers it all
+                          </span>
+                        </p>
+                      )}
+                      {!r.extras_paid_at && r.extras_pay_url && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <a
+                            href={r.extras_pay_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-full border border-plonkPink/40 bg-plonkPink/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-plonkPink transition hover:bg-plonkPink/20"
+                          >
+                            Open pay link ↗
+                          </a>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(
+                                  r.extras_pay_url!,
+                                );
+                                setPoolMsg({
+                                  id: r.id,
+                                  text: "Pay link copied to clipboard.",
+                                });
+                              } catch {
+                                setPoolMsg({ id: r.id, text: r.extras_pay_url! });
+                              }
+                            }}
+                            className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40"
+                          >
+                            Copy link
+                          </button>
+                          {looksLikeRealEmail(r.email) && (
+                            <button
+                              type="button"
+                              disabled={busyId === r.id}
+                              onClick={() => emailPayLink(r)}
+                              className="rounded-full border border-cream/15 bg-ink/30 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cream/85 transition hover:border-cream/40 disabled:opacity-50"
+                            >
+                              Email pay link
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -966,18 +1494,16 @@ export default function BarReservationsClient({
                       <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">Pool fee (£)</label>
                       <input
                         type="number"
-                        min={0}
-                        step="0.50"
                         value={poolForm.amount}
-                        onChange={(e) => {
-                          setPoolAmountTouched(true);
-                          setPoolForm((f) => (f ? { ...f, amount: e.target.value } : f));
-                        }}
-                        className={editInputCls + " mt-1"}
+                        readOnly
+                        tabIndex={-1}
+                        aria-readonly="true"
+                        className={editInputCls + " mt-1 cursor-not-allowed opacity-80"}
                       />
                       <Hint>
                         <p className="mt-1 text-[10px] text-cream/45">
-                          Auto from the pool rate — edit to override.
+                          🔒 Locked to the standard pool rate (£6 / 30 min) by
+                          date, time &amp; length. Can&apos;t be mistyped.
                         </p>
                       </Hint>
                     </div>
@@ -1029,8 +1555,128 @@ export default function BarReservationsClient({
                 </div>
               )}
 
+              {/* Add golf / tokens form — paid extras, one pay link. */}
+              {extrasFormId === r.id && extrasForm && (
+                <div className="mt-4 rounded-2xl border border-plonkTeal/25 bg-ink/30 p-4">
+                  <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-plonkTeal">
+                    Add golf tickets + tokens — a pay link goes on this booking
+                    (no second booking, no second email unless you tick it)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">🏌️ Golf tickets</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        placeholder="0"
+                        value={extrasForm.golfQty}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, golfQty: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">£ per ticket</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.50"
+                        value={extrasForm.golfPrice}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, golfPrice: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">🪙 Token packs (of 5)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        placeholder="0"
+                        value={extrasForm.tokenPacks}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, tokenPacks: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">£ per pack</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.50"
+                        value={extrasForm.tokenPrice}
+                        onChange={(e) =>
+                          setExtrasForm((f) => (f ? { ...f, tokenPrice: e.target.value } : f))
+                        }
+                        className={editInputCls + " mt-1"}
+                      />
+                    </div>
+                  </div>
+                  <Hint>
+                    <p className="mt-2 text-[10px] text-cream/45">
+                      Prices pre-fill from the till rates (golf £7, tokens £4 per
+                      pack of 5) — edit to override. Leave a quantity at 0 to skip
+                      it. No slot is booked; these are paid extras on this booking.
+                    </p>
+                  </Hint>
+                  <label className="mt-3 flex items-start gap-3 text-sm text-cream/90">
+                    <input
+                      type="checkbox"
+                      checked={extrasForm.email}
+                      onChange={(e) =>
+                        setExtrasForm((f) => (f ? { ...f, email: e.target.checked } : f))
+                      }
+                      disabled={!looksLikeRealEmail(r.email)}
+                      className="mt-0.5 h-4 w-4 accent-plonkPink disabled:opacity-40"
+                    />
+                    <span className={!looksLikeRealEmail(r.email) ? "opacity-50" : undefined}>
+                      <span className="font-semibold">Email the customer the pay link now</span>
+                      {looksLikeRealEmail(r.email) ? (
+                        <span className="mt-0.5 block text-xs text-cream/60">
+                          {`Re-sends ${r.name}'s confirmation with the golf / token line + Pay button added (${r.email}).`}
+                        </span>
+                      ) : (
+                        <span className="mt-0.5 block text-xs text-cream/60">
+                          No real email on this booking — give them the link yourself.
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExtrasFormId(null);
+                        setExtrasForm(null);
+                      }}
+                      disabled={busyId === r.id}
+                      className="rounded-full border border-cream/15 px-4 py-2 text-xs font-bold uppercase tracking-wider text-cream/75 hover:bg-cream/5 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => submitExtras(r)}
+                      disabled={busyId === r.id}
+                      className="rounded-full bg-plonkTeal px-4 py-2 text-xs font-bold uppercase tracking-wider text-ink hover:bg-plonkTeal/90 disabled:opacity-50"
+                    >
+                      {busyId === r.id ? "Adding…" : "Add extras + make pay link"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {editingId === r.id && editForm && (
-                <div className="mt-4 rounded-2xl border border-cream/10 bg-ink/30 p-4">
+                <div
+                  ref={editRef}
+                  className="mt-4 scroll-mt-24 rounded-2xl border border-plonkPink/30 bg-ink/30 p-4"
+                >
                   <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.22em] text-cream/55">
                     Edit booking
                   </p>
@@ -1083,7 +1729,8 @@ export default function BarReservationsClient({
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

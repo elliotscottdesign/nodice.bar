@@ -80,6 +80,9 @@ Deno.serve(async (req) => {
     enquiry_id?: string;
     amount_pence?: number;
     description?: string;
+    // Itemised basket (house drink / golf / tokens / packages). When present,
+    // the link carries one Stripe line per row and the total is their sum.
+    line_items?: { name?: string; amount_pence?: number; quantity?: number }[];
   };
   try {
     body = await req.json();
@@ -91,16 +94,39 @@ Deno.serve(async (req) => {
   if (!enquiryId) {
     return jsonResponse({ error: "enquiry_id is required" }, { status: 400 });
   }
-  const amount = Math.round(body.amount_pence ?? 0);
+  // Normalise to a list of priced lines: either an itemised basket (house
+  // drink / golf / tokens / packages — each its own Stripe line so the client
+  // sees the breakdown) or a single typed amount.
+  type Line = { name: string; amount_pence: number; quantity: number };
+  const lines: Line[] = [];
+  if (Array.isArray(body.line_items) && body.line_items.length) {
+    for (const li of body.line_items) {
+      const unit = Math.round(Number(li?.amount_pence ?? 0));
+      const qty = Math.round(Number(li?.quantity ?? 0));
+      const nm = String(li?.name ?? "").trim().slice(0, 250) || "Item";
+      if (!Number.isFinite(unit) || unit <= 0) continue;
+      if (!Number.isFinite(qty) || qty <= 0) continue;
+      lines.push({ name: nm, amount_pence: unit, quantity: qty });
+    }
+    if (!lines.length) {
+      return jsonResponse(
+        { error: "line_items had no valid priced rows" },
+        { status: 400 },
+      );
+    }
+  }
+  const amount = lines.length
+    ? lines.reduce((s, l) => s + l.amount_pence * l.quantity, 0)
+    : Math.round(body.amount_pence ?? 0);
   if (!Number.isFinite(amount) || amount < 100) {
     return jsonResponse(
-      { error: "amount_pence must be a whole number of at least 100 (£1)" },
+      { error: "total must be a whole number of pence of at least 100 (£1)" },
       { status: 400 },
     );
   }
   if (amount > 10_000_00) {
     return jsonResponse(
-      { error: "amount_pence looks too large (max £10,000)" },
+      { error: "total looks too large (max £10,000)" },
       { status: 400 },
     );
   }
@@ -131,14 +157,21 @@ Deno.serve(async (req) => {
   // Stripe Payment Link — one-off inline Price, single completed session.
   let payUrl: string;
   try {
-    const price = await stripe.prices.create({
-      currency: "gbp",
-      unit_amount: amount,
-      product_data: { name: label.slice(0, 250) },
-    });
+    const rows: Line[] = lines.length
+      ? lines
+      : [{ name: label.slice(0, 250), amount_pence: amount, quantity: 1 }];
+    const linkItems: { price: string; quantity: number }[] = [];
+    for (const row of rows) {
+      const price = await stripe.prices.create({
+        currency: "gbp",
+        unit_amount: row.amount_pence,
+        product_data: { name: row.name },
+      });
+      linkItems.push({ price: price.id, quantity: row.quantity });
+    }
     const meta = { kind: "enquiry_payment", enquiry_id: enq.id };
     const link = await stripe.paymentLinks.create({
-      line_items: [{ price: price.id, quantity: 1 }],
+      line_items: linkItems,
       metadata: meta,
       payment_intent_data: { metadata: meta },
       restrictions: { completed_sessions: { limit: 1 } },

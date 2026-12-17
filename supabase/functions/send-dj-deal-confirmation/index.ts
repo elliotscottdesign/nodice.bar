@@ -105,7 +105,7 @@ function emailHtml(opts: {
     <div style="font-size:34px;font-weight:700;letter-spacing:0.12em;margin-top:8px;color:#46B4A5;">${opts.code}</div>
   </div>
   <div style="padding:14px 16px;border:1px solid rgba(70,180,165,0.35);border-radius:12px;background:rgba(70,180,165,0.08);font-size:14px;line-height:1.5;color:rgba(245,239,227,0.9);">
-    🎟️ <strong>Entry is free</strong> — no door charge, just turn up. This code is for your pre-bought drink, redeemed once at the bar.
+    🎟️ <strong>Entry is free</strong> — no door charge, just turn up. This code is for your pre-bought drink, redeemed once at the bar. All proceeds go to the DJ on the night.
   </div>
   <p style="font-size:13px;line-height:1.6;color:rgba(245,239,227,0.6);margin-top:20px;">Keep this handy on your phone. Questions? Just reply to this email. See you on the night — <a href="https://nodice.bar/events" style="color:rgba(245,239,227,0.6);">nodice.bar</a></p>
   <p style="font-size:12px;color:rgba(245,239,227,0.4);margin-top:16px;">${VENUE}</p>

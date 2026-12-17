@@ -261,9 +261,10 @@ export default function EventTicketBooking({
       </div>
       {drinksDeal && (
         <p className="mt-2 text-sm leading-snug text-cream/70">
-          Entry is <strong className="text-cream">free</strong> — no door charge.
-          This buys the {dealName}, redeemed at the bar with a code we email +
-          text you.
+          <strong className="text-cream">FREE ENTRY</strong>
+          <br />
+          This deal entitles you to one discount cocktail. All proceeds go to the
+          DJ on the night.
         </p>
       )}
 

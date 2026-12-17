@@ -7,6 +7,7 @@ import Script from "next/script";
 import Reveal from "@/components/Reveal";
 import HeroBookingWidget from "@/components/HeroBookingWidget";
 import { useContent, useGallery, useImage } from "@/lib/content";
+import { useEditMode } from "@/lib/editMode";
 import { Editable, DisplayImage } from "@/components/Editable";
 import ManageGalleryLink from "@/components/ManageGalleryLink";
 import InstagramFeed from "@/components/InstagramFeed";
@@ -26,21 +27,39 @@ const FEATURES = [
     image: "",
     title: "Bar",
     body: "Draught beers, craft cans, speciality ciders, house and classic cocktails, natural wines and a wide range of soft drinks.",
+    // Live content for card 1 is "Ping Pong & Darts" — it still links to the
+    // ping pong page even though it's dropped from the top nav for winter
+    // (founder, 14 Dec 2026).
+    href: "/pingpong",
   },
   {
     image: "",
     title: "Pool",
     body: "American 7ft pool tables. £5 for 30 minutes. Over-16s only.",
+    href: "/pool",
   },
   {
     image: "",
     title: "Board games",
     body: "A wall of board games. Borrow whatever you fancy from the bar and settle the score between rounds.",
+    // The red Board Games card links through to the new games hub (founder,
+    // 14 Dec 2026).
+    href: "/boardgames",
   },
   {
     image: "",
     title: "Arcade",
     body: "Pinball machines, retro multi-game cabinets, shoot-'em-ups, foosball and skee-ball. Buy tokens at the bar.",
+    href: "/arcades",
+  },
+  {
+    // Crazy Golf card restored to the row (founder, 14 Dec 2026). Uses the
+    // existing light-blue rasterised course photo and links to /minigolf.
+    image:
+      "https://rntcujcpsozvuxvmlejv.supabase.co/storage/v1/object/public/media/page/1781610983789-golf-rsaterized-300x-colour.png",
+    title: "Crazy Golf",
+    body: "Our Polynesian-themed 9-hole crazy golf course, right next door to the bar. Drinks in hand, tacos on the side.",
+    href: "/minigolf",
   },
 ];
 
@@ -69,11 +88,14 @@ export default function HomePage() {
   const f3Body = useContent("home.feature3.body", FEATURES[2].body);
   const f4Title = useContent("home.feature4.title", FEATURES[3].title);
   const f4Body = useContent("home.feature4.body", FEATURES[3].body);
+  const f5Title = useContent("home.feature5.title", FEATURES[4].title);
+  const f5Body = useContent("home.feature5.body", FEATURES[4].body);
   const editableFeatures = [
     { ...FEATURES[0], title: f1Title, body: f1Body },
     { ...FEATURES[1], title: f2Title, body: f2Body },
     { ...FEATURES[2], title: f3Title, body: f3Body },
     { ...FEATURES[3], title: f4Title, body: f4Body },
+    { ...FEATURES[4], title: f5Title, body: f5Body },
   ];
 
   return (
@@ -183,7 +205,7 @@ export default function HomePage() {
             </h2>
           </Reveal>
 
-          <div className="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-5">
             {editableFeatures.map((f, i) => (
               <Reveal key={i} delay={i * 80}>
                 <FeatureCard
@@ -193,6 +215,7 @@ export default function HomePage() {
                   image={f.image}
                   title={f.title}
                   body={f.body}
+                  href={f.href}
                 />
               </Reveal>
             ))}
@@ -445,6 +468,7 @@ function FeatureCard({
   image,
   title,
   body,
+  href,
 }: {
   imageKey: string;
   titleKey: string;
@@ -452,9 +476,11 @@ function FeatureCard({
   image: string;
   title: string;
   body: string;
+  href?: string;
 }) {
-  return (
-    <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-plumLine/50 transition hover:border-plonkYellow/40">
+  const editing = useEditMode();
+  const inner = (
+    <>
       <DisplayImage k={imageKey} fallback={image} aspect="5/3" />
       <div className="flex flex-1 flex-col p-6">
         <h3 className="font-display text-2xl">
@@ -464,6 +490,18 @@ function FeatureCard({
           <Editable k={bodyKey} multiline>{body}</Editable>
         </p>
       </div>
-    </article>
+    </>
   );
+  const cls =
+    "group flex h-full flex-col overflow-hidden rounded-2xl border border-plumLine/50 transition hover:border-plonkYellow/40";
+  // When a card has a link (and we're not in admin edit mode, where the
+  // Editable fields must stay clickable), the whole card is a link.
+  if (href && !editing) {
+    return (
+      <Link href={href} className={`${cls} cursor-pointer`}>
+        {inner}
+      </Link>
+    );
+  }
+  return <article className={cls}>{inner}</article>;
 }

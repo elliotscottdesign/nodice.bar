@@ -58,10 +58,59 @@ export type DbBarReservation = {
   parent_reservation_id: string | null;
   /** Office pool add-on: the Stripe Payment Link the customer pays later. */
   pool_pay_url: string | null;
+  /** Booking extras (office-added golf tickets / token packs) — stored on
+   *  the booking row. Everything added (pool + golf + tokens) shares ONE
+   *  combined pay-later link (extras_pay_url) and one confirmation email.
+   *  See the pool-addon Edge Fn + migration 20261207000001. */
+  golf_qty: number | null;
+  golf_unit_pence: number | null;
+  token_packs: number | null;
+  token_unit_pence: number | null;
+  /** The ONE Stripe Payment Link covering pool + golf + tokens. */
+  extras_pay_url: string | null;
+  /** Stripe payment-link id (plink_…) of that one link, so a later add can
+   *  deactivate it before issuing a replacement (no double-pay). */
+  extras_pay_link_id: string | null;
+  /** Sum of every extras line on that one link, in pence. */
+  extras_total_pence: number | null;
+  /** Stamped when the combined extras link is paid. */
+  extras_paid_at: string | null;
   /** Party invitation built for this booking (🎟 Invitation maker). The
    *  rendered artwork + the recipe it was built from, kept on the booking. */
   poster_url: string | null;
   poster_recipe: Record<string, unknown> | null;
+  /** Manager's running count of how many of the party actually turned up on
+   *  the night. null = not recorded yet. Editable while arrived_locked_at is
+   *  null; frozen once locked at end of night. Separate from arrived_at (the
+   *  "group is here" tick). */
+  arrived_count: number | null;
+  /** When the manager locked the final arrived headcount (end of night).
+   *  null = still open to edit. */
+  arrived_locked_at: string | null;
+  // ── No-show deposit (£10/head card hold) ──────────────────────────
+  /** Heads the deposit was sized for (defaults to party_size). */
+  deposit_heads: number | null;
+  /** Per-head rate in pence (DB default 1000 = £10). */
+  deposit_rate_pence: number | null;
+  /** deposit_heads × rate, in pence. */
+  deposit_pence: number | null;
+  /** Single-use token for the customer's /deposit card-save link. */
+  deposit_token: string | null;
+  /** Provisional-hold TTL: an online booking counts toward the concurrent
+   *  seated cap only while this is in the future; cleared on card-save. */
+  deposit_hold_expires_at: string | null;
+  /** link_sent | held | released | charged | charge_failed | cancelled. */
+  hold_status: string | null;
+  /** Stripe ids for the saved-card hold / no-show charge. */
+  stripe_customer_id: string | null;
+  stripe_setup_intent_id: string | null;
+  stripe_pm_id: string | null;
+  noshow_payment_intent_id: string | null;
+  /** Lifecycle stamps for the deposit. */
+  card_saved_at: string | null;
+  released_at: string | null;
+  charged_at: string | null;
+  cancelled_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -97,6 +146,20 @@ export type NewBarReservation = Omit<
   | "amount_pence"
   | "stripe_payment_intent_id"
   | "paid_at"
+  | "deposit_heads"
+  | "deposit_rate_pence"
+  | "deposit_pence"
+  | "deposit_token"
+  | "deposit_hold_expires_at"
+  | "hold_status"
+  | "stripe_customer_id"
+  | "stripe_setup_intent_id"
+  | "stripe_pm_id"
+  | "noshow_payment_intent_id"
+  | "card_saved_at"
+  | "released_at"
+  | "charged_at"
+  | "cancelled_at"
 > & {
   heard_from?: string | null;
   marketing_opt_in?: boolean;
@@ -175,6 +238,69 @@ export async function updateBarReservation(
       phone: fields.phone.trim() || null,
       notes: fields.notes.trim() || null,
     })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+// ─── Arrived headcount (on the night) ────────────────────────────
+// How many of the party actually turned up — the manager's running count,
+// open throughout the evening and locked at end of night (manager's
+// discretion whether the group honoured the booking). Minimal updates, no
+// select-back; the caller keeps its own optimistic state or reloads.
+
+// Set / clear the running arrived count. Pass null to clear it back to
+// "not recorded". Refuses silently to write while locked is the caller's job
+// (the UI hides editing once locked); this is the raw write.
+export async function setArrivedCount(
+  id: string,
+  count: number | null,
+): Promise<void> {
+  const value =
+    count == null || !Number.isFinite(count)
+      ? null
+      : Math.max(0, Math.min(1000, Math.round(count)));
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ arrived_count: value })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+// Fri/Sat "Book a Base": set / clear a booking's base(s). Pass [] to clear.
+// Writes bar_reservations.base_numbers (smallint[]) — the SAME column the till
+// reads and writes, so an assignment here shows on every till and vice-versa.
+export async function setBarReservationBases(
+  id: string,
+  bases: number[],
+): Promise<void> {
+  const clean = [...new Set(bases.map((n) => Math.round(Number(n))).filter((n) => n >= 1 && n <= 5))]
+    .sort((a, b) => a - b)
+    .slice(0, 2);
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ base_numbers: clean.length ? clean : null })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+// Lock the final headcount at end of night. Idempotent-ish: stamps now() if
+// not already locked.
+export async function lockArrivedCount(id: string): Promise<string> {
+  const now = new Date().toISOString();
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ arrived_locked_at: now })
+    .eq("id", id)
+    .is("arrived_locked_at", null);
+  if (error) throw error;
+  return now;
+}
+
+// Manager override — re-open a locked headcount so it can be edited again.
+export async function reopenArrivedCount(id: string): Promise<void> {
+  const { error } = await supabase()
+    .from("bar_reservations")
+    .update({ arrived_locked_at: null })
     .eq("id", id);
   if (error) throw error;
 }

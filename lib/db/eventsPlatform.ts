@@ -53,6 +53,14 @@ export type DbEvent = {
    *  Deals, Special Event). Null = untagged; the event still
    *  renders on the calendar but doesn't match any chip. */
   subcategory: string | null;
+  /** The five-group taxonomy (POOL / FOOD / SPECIALS / DJ / DEAL). The event's
+   *  MAIN tag sits first and is the one `category` encodes — it decides how the
+   *  night looks. Any tag after it is an extra place the night is findable
+   *  (founder, 9 Dec 2026: "special events still taking the precedence, and
+   *  then pool for any other filter listings"), so a pool night made SPECIAL
+   *  keeps its place on /pool. Null on rows written before 9 Dec 2026, which
+   *  read back as just their category's tag. */
+  tags?: string[] | null;
   event_date: string;
   start_time: string | null;
   end_time: string | null;

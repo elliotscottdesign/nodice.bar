@@ -269,24 +269,24 @@ export default function TournamentSchedule() {
         {/* House-rules panel. Shown by the RULES tab, mirrored from the team
             hub (team.nodice.bar) via lib/poolHouseRules. */}
         {view === "rules" && (
-          <div className="mx-auto mt-6 max-w-2xl rounded-2xl border border-violet-300/20 bg-ink/50 p-5 text-left scroll-mt-24 sm:p-6">
-            <div className="mb-1 text-xs font-bold uppercase tracking-[0.3em] text-violet-300">
+          <div className="mx-auto mt-6 max-w-2xl rounded-2xl border border-violet-300/20 bg-ink/50 p-6 text-left scroll-mt-24 sm:p-9">
+            <div className="mb-2 text-sm font-bold uppercase tracking-[0.3em] text-violet-300">
               House Rules
             </div>
-            <p className="mb-4 text-xs text-cream/55">
+            <p className="mb-6 text-base leading-relaxed text-cream/65">
               8-ball, No Dice house rules, Scotch doubles, and the golden
               break is NOT a win. Tap a rule to read it.
             </p>
             <div className="divide-y divide-cream/10">
               {POOL_HOUSE_RULES.map((r) => (
-                <details key={r.t} className="group py-2">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-display text-base uppercase tracking-wider text-cream">
+                <details key={r.t} className="group py-5 sm:py-6">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-display text-2xl uppercase tracking-wide text-cream sm:text-3xl">
                     {r.t}
-                    <span className="text-xs text-violet-300 transition group-open:rotate-180">
+                    <span className="shrink-0 text-base text-violet-300 transition group-open:rotate-180">
                       ▾
                     </span>
                   </summary>
-                  <p className="pt-2 text-[13px] leading-relaxed text-cream/75">
+                  <p className="pt-4 text-[17px] leading-8 text-cream/80 sm:text-lg sm:leading-9">
                     {r.body}
                   </p>
                 </details>

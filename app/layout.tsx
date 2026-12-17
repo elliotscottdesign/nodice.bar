@@ -148,7 +148,13 @@ const STRUCTURED_DATA = {
     },
     {
       "@type": "OpeningHoursSpecification",
-      dayOfWeek: ["Friday", "Saturday"],
+      dayOfWeek: "Friday",
+      opens: "15:00",
+      closes: "00:00",
+    },
+    {
+      "@type": "OpeningHoursSpecification",
+      dayOfWeek: "Saturday",
       opens: "12:00",
       closes: "00:00",
     },
@@ -187,7 +193,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Fredoka:wght@500;600;700&family=Shrikhand&family=Inter:wght@400;500;600;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Fredoka:wght@500;600;700&family=Shrikhand&family=Inter:wght@400;500;600;700&family=Anton&family=Bungee&family=Archivo+Black&family=Staatliches&display=swap"
           rel="stylesheet"
         />
         {/* JSON-LD structured data — renders on every page so Google

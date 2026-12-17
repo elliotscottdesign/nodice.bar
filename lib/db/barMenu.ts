@@ -166,6 +166,27 @@ function sectionOnToday(section: any, now: Date): boolean {
   return true; // undated → core section, always on
 }
 
+// Map the kitchen `menu` getMenu response into today's live food sections —
+// archived sections/items dropped, dated pop-ups kept only on their day. Shared
+// by the /bar page (loadBarMenu) and the dedicated /food page (loadFoodMenu).
+function foodSectionsFrom(foodRes: any, now: Date): MenuSection[] {
+  const food: MenuSection[] = [];
+  for (const s of (foodRes?.sections ?? []) as any[]) {
+    if (!s || s.archived) continue;
+    if (!sectionOnToday(s, now)) continue;
+    const items: MenuItem[] = (s.items ?? [])
+      .filter((i: any) => i && !i.archived && i.name)
+      .map((i: any) => ({
+        name: i.name,
+        desc: i.desc ?? "",
+        price: poundsFromPence(i.sell_pence),
+      }));
+    if (items.length === 0) continue;
+    food.push({ id: s.id, title: s.name || prettyId(s.id), note: "", items });
+  }
+  return food;
+}
+
 export async function loadBarMenu(): Promise<BarMenu> {
   const todayWd = (new Date().getDay() + 6) % 7;
 
@@ -202,29 +223,92 @@ export async function loadBarMenu(): Promise<BarMenu> {
     }
   }
 
-  // ----- Food: today's live offering only -----
-  // Drop archived SECTIONS outright (old pop-ups whose items aren't each flagged
-  // still carry archived:true), then drop any dated pop-up that isn't on offer
-  // today, so the bar menu shows just the food you can actually order now. Core
-  // Rolls + Sides (undated) always ride along.
-  const now = new Date();
-  const food: MenuSection[] = [];
-  for (const s of (foodRes?.sections ?? []) as any[]) {
-    if (!s || s.archived) continue;
-    if (!sectionOnToday(s, now)) continue;
-    const items: MenuItem[] = (s.items ?? [])
-      .filter((i: any) => i && !i.archived && i.name)
-      .map((i: any) => ({
-        name: i.name,
-        desc: i.desc ?? "",
-        price: poundsFromPence(i.sell_pence),
-      }));
-    if (items.length === 0) continue;
-    food.push({ id: s.id, title: s.name || prettyId(s.id), note: "", items });
-  }
+  // ----- Food: today's live offering only (shared with the /food page) -----
+  const food = foodSectionsFrom(foodRes, new Date());
 
   const todayDeal =
     deals.dayDeals.find((d) => d.weekday === todayWd) ?? null;
 
   return { drinks, food, todayDeal, happyHour: deals.happyHour };
+}
+
+// The dedicated /food page: just the live kitchen menu (no drinks/deals), via
+// the same `menu` getMenu feed + the shared section mapping above.
+export async function loadFoodMenu(): Promise<MenuSection[]> {
+  const foodRes = await callFn("menu", { action: "getMenu" }).catch(() => null);
+  return foodSectionsFrom(foodRes, new Date());
+}
+
+// ── Christmas menu ───────────────────────────────────────────────────────────
+// The SAME live doc the kitchen edits in the On A Roll back end (🎄 Xmas tab)
+// and that the /xmas page renders — fetched here so the /bar page can show the
+// festive packages + à-la-carte under the kitchen menu, in the bar's own style.
+// Prices aren't stored: they're derived from each item's cost ÷ target food %
+// (unless a sell override is set), mirroring app/(public)/xmas/page.tsx exactly.
+const xnum = (v: unknown) => {
+  const n = parseFloat(String(v));
+  return Number.isFinite(n) ? n : 0;
+};
+const xgcost = (g: any) =>
+  xnum(g?.packSize) > 0 && g?.packPrice !== "" && g?.packPrice != null && g?.qtyUsed !== "" && g?.qtyUsed != null
+    ? (xnum(g.packPrice) / xnum(g.packSize)) * xnum(g.qtyUsed)
+    : xnum(g?.cost);
+const xitemCost = (it: any) => (it?.ingredients || []).reduce((s: number, g: any) => s + xgcost(g), 0);
+const xtargetPct = (it: any, settings: any) => xnum(settings?.targetFoodPct) || xnum(it?.targetPct) || 0.3;
+const xsellOf = (it: any, settings: any) =>
+  it?.sellOverride !== "" && it?.sellOverride != null
+    ? xnum(it.sellOverride)
+    : xtargetPct(it, settings) > 0
+      ? xitemCost(it) / xtargetPct(it, settings)
+      : 0;
+const xgbp = (n: number) => "£" + (n % 1 === 0 ? n.toFixed(0) : n.toFixed(2));
+
+export async function loadXmasMenu(): Promise<MenuSection[]> {
+  const res = await callFn("menu", { action: "getXmasMenu" }).catch(() => null);
+  const doc = res?.doc;
+  if (!doc) return [];
+
+  const settings = doc.settings ?? { targetFoodPct: 0.3 };
+  const items: any[] = Array.isArray(doc.items) ? doc.items : [];
+  const byId: Record<string, any> = Object.fromEntries(items.map((it) => [it.id, it]));
+
+  const sections: MenuSection[] = [];
+
+  const packages = (Array.isArray(doc.packages) ? doc.packages : [])
+    .filter((p: any) => p?.name)
+    .map((p: any) => {
+      const included = (p.items || []).map((x: any) => byId[x.itemId]?.name).filter(Boolean);
+      const desc = [p.blurb || "", included.join(" · ")].filter(Boolean).join(" — ");
+      return {
+        name: p.name,
+        desc,
+        price: `${xgbp(xnum(p.pricePerHead))} /head`,
+      } as MenuItem;
+    });
+  if (packages.length > 0) {
+    sections.push({
+      id: "xmas-packages",
+      title: "Party Packages",
+      note: "Per head · minimum numbers may apply",
+      items: packages,
+    });
+  }
+
+  const alacarte = items
+    .filter((it) => it?.name)
+    .map((it) => ({
+      name: it.name,
+      desc: it.desc || "",
+      price: `${xgbp(xsellOf(it, settings))} ${xnum(it.portion) === 0 ? "to share" : "/head"}`,
+    }) as MenuItem);
+  if (alacarte.length > 0) {
+    sections.push({
+      id: "xmas-alacarte",
+      title: "By The Item",
+      note: "Festive sharing plates",
+      items: alacarte,
+    });
+  }
+
+  return sections;
 }

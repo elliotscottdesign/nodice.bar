@@ -12,6 +12,7 @@ import { Editable } from "./Editable";
 // / MINI GOLF / BOOKINGS on the page. All six destinations now exist.
 const FALLBACK_NAV = [
   "Bar | /bar",
+  "Food | /food",
   "Pool | /pool",
   "Parties | /parties",
   "Deals | /deals",
@@ -19,6 +20,7 @@ const FALLBACK_NAV = [
   // page_content `header.nav` row (see scripts/dj-public-rename.sql).
   "DJs & Events | /events",
   "Ping Pong | /pingpong",
+  "Board Games | /boardgames",
   // Crazy golf at the London Fields venue. The "Plonk" brand name is
   // withheld from all public copy pending name-ownership due diligence
   // (founder, 17 Sep 2026) — held as "No Dice Crazy Golf". Route stays

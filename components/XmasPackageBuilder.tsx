@@ -58,7 +58,6 @@ const FALLBACK_GAMES: Item[] = [
   { id: "gaming_pack", name: "Gaming pack", price: 12, desc: "Golf · tokens · pool · darts · ping pong" },
   { id: "bingo", name: "Bingo", price: 5, desc: "5 cards per person, across the event" },
   { id: "treasure_hunt", name: "Xmas treasure hunt", price: 10 },
-  { id: "karaoke", name: "Karaoke", price: 10 },
 ];
 const FALLBACK_NOTES: Item[] = [
   { id: "dj_note", name: `🎧 ${DJ_PUBLIC.singular} included on Thu / Fri / Sat night sessions`, price: 0, note: true },

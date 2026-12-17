@@ -33,7 +33,11 @@ export type LeadBucket = "venue" | "wacky_works";
 // A single "what is it" tag for filtering the board.
 export type EnquiryType =
   | "party" | "pool" | "golf" | "ping_pong" | "table" | "private_hire"
-  | "corporate" | "kids" | "dj" | "tournament" | "fundraiser" | "other";
+  | "corporate" | "kids" | "dj" | "tournament" | "fundraiser" | "other"
+  // The founder's simplified card categories (the only ones shown in the
+  // tap-to-tag menu). The granular ones above stay valid for legacy data and
+  // the auto-tagger, but new filing uses this short list.
+  | "enquiries" | "partnerships" | "operations";
 
 export const ENQUIRY_TYPE_LABEL: Record<EnquiryType, string> = {
   party: "Party",
@@ -48,7 +52,21 @@ export const ENQUIRY_TYPE_LABEL: Record<EnquiryType, string> = {
   tournament: "Tournament",
   fundraiser: "Fundraiser",
   other: "Other",
+  enquiries: "Enquiry",
+  partnerships: "Partnership",
+  operations: "Operations",
 };
+
+// The short, fixed category list shown in the card's tap-to-tag menu — the
+// founder's taxonomy. Everything booking-related folds into "Enquiries".
+export const CARD_CATEGORIES: { value: EnquiryType; label: string }[] = [
+  { value: "enquiries", label: "Enquiries" },
+  { value: "dj", label: "DJs" },
+  { value: "partnerships", label: "Partnerships" },
+  { value: "operations", label: "Operations" },
+  { value: "tournament", label: "Tournaments" },
+  { value: "other", label: "Other" },
+];
 
 // Activity-first auto-tag. Mirrors classifyType() in the email-enquiry fn.
 export function classifyEnquiryType(text: string): EnquiryType {
@@ -98,6 +116,18 @@ export type Enquiry = {
   // poster_recipe is how it was built, so reopening restores the exact poster.
   poster_url: string | null;
   poster_recipe: Record<string, unknown> | null;
+  // Inbox triage (set by the enquiry-autodraft brain). genre sorts every email
+  // into enquiries | operations | partnerships | advertising | spam; the CRM
+  // board shows only "enquiries" by default. null = treat as an enquiry.
+  genre: string | null;
+  genre_confidence: string | null;
+  // Auto-drafted ready-to-send reply (enquiries only, matched records only).
+  draft_subject: string | null;
+  draft_body: string | null;
+  draft_category: string | null;
+  draft_confidence: string | null;
+  draft_needs_review: boolean | null;
+  draft_generated_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -138,7 +168,7 @@ export type EnquiryMessage = {
 };
 
 const SELECT =
-  "id, source, status, contact_name, contact_email, contact_phone, event_type, party_size, requested_date, date_flex, budget, notes, assigned_to, linked_kind, linked_id, share_token, amount_pence, payment_url, paid_at, last_emailed_at, lead_bucket, enquiry_type, archived_at, saved_at, followup_at, poster_url, poster_recipe, created_at, updated_at";
+  "id, source, status, contact_name, contact_email, contact_phone, event_type, party_size, requested_date, date_flex, budget, notes, assigned_to, linked_kind, linked_id, share_token, amount_pence, payment_url, paid_at, last_emailed_at, lead_bucket, enquiry_type, archived_at, saved_at, followup_at, poster_url, poster_recipe, genre, genre_confidence, draft_subject, draft_body, draft_category, draft_confidence, draft_needs_review, draft_generated_at, created_at, updated_at";
 
 export const SOURCE_LABEL: Record<EnquirySource, string> = {
   party_form: "Party form",
@@ -192,7 +222,7 @@ export async function checkDateAvailability(
       .lt("reservation_date", nextIso),
     db
       .from("events")
-      .select("name")
+      .select("name,paused")
       .gte("event_date", iso)
       .lt("event_date", nextIso),
   ]);
@@ -210,6 +240,7 @@ export async function checkDateAvailability(
     }
   }
   const events = (ev.data ?? [])
+    .filter((e: { paused?: boolean | null }) => !e.paused) // paused = not on
     .map((e: { name?: string }) => e.name || "")
     .filter(Boolean);
   // Rough load flag: a chunky table count/covers or a listed event = getting busy.
@@ -506,18 +537,244 @@ async function callEdge<T>(fn: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-// Create a full-payment Stripe Payment Link for the amount the office types in.
-// Stamps payment_url + amount_pence on the enquiry (done server-side).
+// One priced row on a combined payment link (house drink / golf / tokens / …).
+export type PayLineItem = { name: string; amount_pence: number; quantity: number };
+
+// Create a Stripe Payment Link for an enquiry. Either a single typed amount, or
+// an itemised basket (line_items) that becomes one link with a line per item —
+// the client sees the breakdown and pays it in one go. Stamps payment_url +
+// amount_pence (the basket total) on the enquiry, server-side.
 export async function createEnquiryPaymentLink(
   enquiryId: string,
   amountPence: number,
   description?: string,
+  lineItems?: PayLineItem[],
 ): Promise<{ pay_url: string; amount_pence: number }> {
   return callEdge("enquiry-payment", {
     enquiry_id: enquiryId,
     amount_pence: amountPence,
     description,
+    ...(lineItems && lineItems.length ? { line_items: lineItems } : {}),
   });
+}
+
+// A pickable product in the CRM party builder. `price` is £ PER HEAD. When
+// `perHead` is true the office sets a count per guest (e.g. 2 drinks each →
+// price × count × guests); when false it's one-per-head (price × guests).
+export type PartyOption = {
+  id: string;
+  name: string;
+  price: number;
+  desc: string;
+  perHead: boolean;
+};
+// Food / Drinks / Entertainment — the three sections the office picks from.
+export type PartySections = {
+  food: PartyOption[];
+  drinks: PartyOption[];
+  entertainment: PartyOption[];
+};
+
+// The public /xmas builder's defaults — shown until the live config loads, or if
+// it's empty/unreachable, so the CRM builder is never blank (mirrors the public
+// builder's FALLBACK_DRINKS / FALLBACK_GAMES).
+const FALLBACK_DRINKS: PartyOption[] = [
+  { id: "house_drink", name: "House drink", price: 8, desc: "Pint / single & mix / wine / softs", perHead: true },
+  { id: "xmas_cocktail", name: "Cocktail", price: 12, desc: "From the seasonal menu", perHead: true },
+  { id: "open_bar", name: "Open bar (house drinks)", price: 70, desc: "", perHead: false },
+];
+const FALLBACK_GAMES: PartyOption[] = [
+  { id: "gaming_pack", name: "Gaming pack", price: 12, desc: "Golf · tokens · pool · darts · ping pong", perHead: false },
+  { id: "bingo", name: "Bingo", price: 5, desc: "5 cards each", perHead: false },
+  { id: "treasure_hunt", name: "Treasure hunt", price: 10, desc: "", perHead: false },
+  { id: "karaoke", name: "Karaoke", price: 10, desc: "", perHead: false },
+];
+
+// Always-available CRM-only package add-ons (not in the public Xmas config) —
+// venue extras the office can drop into any package. Merged into the
+// entertainment section so they show even once the live config loads. perHead
+// so the office sets how many per guest with the +/- stepper.
+const CRM_ADDONS: PartyOption[] = [
+  { id: "token_bags", name: "Token bags", price: 4, desc: "5 game tokens per bag", perHead: true },
+];
+
+// Load all three sections LIVE: drinks + entertainment from the office Xmas
+// Packages editor (xmas-packages fn), food from the On A Roll Xmas menu (menu
+// fn, getXmasMenu) — the exact same sources the public builder uses, so a price
+// changed there flows straight into the CRM. Falls back to the public defaults
+// for drinks/entertainment; food has no fallback (may legitimately be empty).
+export async function loadPartyBuilderSections(): Promise<PartySections> {
+  let drinks = FALLBACK_DRINKS;
+  let entertainment = FALLBACK_GAMES;
+  try {
+    const j = await callEdge<{ data?: { options?: Record<string, unknown>[] } }>(
+      "xmas-packages",
+      { action: "get" },
+    );
+    const opts = (Array.isArray(j?.data?.options) ? j.data!.options! : []).filter(
+      (o) => o && !o.note,
+    );
+    const map = (o: Record<string, unknown>): PartyOption => ({
+      id: String(o.id ?? ""),
+      name: String(o.name ?? ""),
+      price: Number(o.price) || 0,
+      desc: String(o.desc ?? ""),
+      perHead: !!o.qty,
+    });
+    const d = opts.filter((o) => o.category === "drinks").map(map).filter((o) => o.id && o.name);
+    const e = opts.filter((o) => o.category === "entertainment").map(map).filter((o) => o.id && o.name);
+    if (d.length) drinks = d;
+    if (e.length) entertainment = e;
+  } catch {
+    // keep fallbacks
+  }
+
+  let food: PartyOption[] = [];
+  try {
+    const j = await callEdge<{
+      doc?: { packages?: Record<string, unknown>[]; items?: Record<string, unknown>[] };
+    }>("menu", { action: "getXmasMenu" });
+    const doc = j?.doc || {};
+    const pkgs = Array.isArray(doc.packages) ? doc.packages : [];
+    food = pkgs
+      .filter((p) => p?.name)
+      .map((p) => ({
+        id: `food_${String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")}`,
+        name: String(p.name),
+        price: Number(p.pricePerHead) || 0,
+        desc: String(p.blurb ?? ""),
+        perHead: false,
+      }));
+    // Standalone items (cheese board, cake) priced by their per-head sellOverride.
+    const items = Array.isArray(doc.items) ? doc.items : [];
+    for (const re of [/camembert|cheese|charcuterie|baguette/i, /cake/i]) {
+      const it = items.find((x) => re.test(String(x?.name ?? "")));
+      if (it)
+        food.push({
+          id: `food_item_${String(it.id)}`,
+          name: String(it.name ?? ""),
+          price: Number(it.sellOverride) || 0,
+          desc: String(it.desc ?? ""),
+          perHead: false,
+        });
+    }
+  } catch {
+    // packages stay empty
+  }
+
+  // Also offer the normal à la carte food (Rolls / Sides — burgers, halloumi
+  // roll, chips, padrons, spring rolls…) so the office can build a bespoke
+  // per-head food spend, not just the set packages. getMenu is the same live
+  // source as the public /bar menu; non-archived priced items, per-head steppers.
+  try {
+    const j = await callEdge<{ sections?: Record<string, unknown>[] }>("menu", {
+      action: "getMenu",
+    });
+    const secs = Array.isArray(j?.sections) ? j.sections : [];
+    const seen = new Set(food.map((f) => f.name.toLowerCase()));
+    for (const s of secs) {
+      const sec = s as { archived?: boolean; items?: Record<string, unknown>[] };
+      if (!sec || sec.archived) continue;
+      for (const it of Array.isArray(sec.items) ? sec.items : []) {
+        const name = String(it?.name ?? "").trim();
+        const pence = Number(it?.sell_pence) || 0;
+        if (!name || it?.archived || pence <= 0) continue;
+        if (seen.has(name.toLowerCase())) continue;
+        seen.add(name.toLowerCase());
+        food.push({
+          id: `menu_${String(it.id ?? name)}`,
+          name,
+          price: pence / 100,
+          desc: String(it?.desc ?? ""),
+          perHead: true,
+        });
+      }
+    }
+  } catch {
+    // à la carte optional
+  }
+
+  food = food.filter((f) => f.name && f.price > 0);
+
+  // Append the fixed CRM add-ons (e.g. token bags), skipping any the live
+  // config already provides under the same id or name.
+  const haveIds = new Set(entertainment.map((e) => e.id));
+  const haveNames = new Set(entertainment.map((e) => e.name.toLowerCase()));
+  for (const a of CRM_ADDONS) {
+    if (haveIds.has(a.id) || haveNames.has(a.name.toLowerCase())) continue;
+    entertainment = [...entertainment, a];
+  }
+
+  return { food, drinks, entertainment };
+}
+
+// ─── Pool-time pricing ──────────────────────────────────────────────
+// Same rate logic the bookings-page "Add pool time" add-on uses (and the
+// pool-checkout / pool-addon Edge Functions), so the CRM's pool booking is
+// priced identically. Windows come from bookable_price_windows (product 'pool').
+export type PoolPriceWindow = {
+  days_of_week: number[];
+  start_time: string;
+  end_time: string;
+  price_per_30min_pence: number;
+  is_default: boolean;
+  priority: number;
+};
+
+export async function loadPoolPriceWindows(): Promise<PoolPriceWindow[]> {
+  const { data } = await supabase()
+    .from("bookable_price_windows")
+    .select(
+      "days_of_week,start_time,end_time,price_per_30min_pence,is_default,priority",
+    )
+    .eq("product_id", "pool");
+  return (data as PoolPriceWindow[]) || [];
+}
+
+export function estimatePoolPence(
+  windows: PoolPriceWindow[],
+  dateIso: string,
+  timeHHMM: string,
+  durationMin: number,
+): number {
+  if (!dateIso || !timeHHMM || !durationMin || durationMin <= 0) return 0;
+  const t2m = (t: string) => {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + (m || 0);
+  };
+  const sorted = [...windows].sort((a, b) => b.priority - a.priority);
+  const dow = new Date(`${dateIso}T00:00:00Z`).getUTCDay();
+  const per30 = (slotMin: number) => {
+    for (const w of sorted) {
+      if (!w.days_of_week.includes(dow)) continue;
+      const ws = t2m(w.start_time);
+      const we = t2m(w.end_time);
+      if (slotMin < ws || slotMin >= we) continue;
+      return w.price_per_30min_pence;
+    }
+    const def = sorted.find((w) => w.is_default);
+    return def ? def.price_per_30min_pence : 600;
+  };
+  const start = t2m(timeHHMM);
+  const blocks = Math.ceil(durationMin / 30);
+  let total = 0;
+  for (let i = 0; i < blocks; i++) total += per30(start + i * 30);
+  return total || Math.ceil(durationMin / 30) * 600;
+}
+
+// The Gmail scanner's last heartbeat (UTC ISO string), or null if it has never
+// pinged (founder hasn't pasted/run the updated scanner yet). Open read path on
+// enquiry-sent-sync — powers the "Last synced" chip on the CRM board.
+export async function loadScannerHeartbeat(): Promise<string | null> {
+  try {
+    const j = await callEdge<{ last_run?: string | null }>(
+      "enquiry-sent-sync",
+      { read_heartbeat: true },
+    );
+    return j?.last_run ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // Email the client their summary (+ pay link if one exists). Office-initiated.

@@ -21,6 +21,11 @@ const BIG_BOOKING_THRESHOLD = 12;
 // Office pool add-on (table bookings only) — same edge fn + pricing the
 // 🎱 Add pool time button on each booking card uses.
 const POOL_ADDON_URL = `${SUPABASE_URL}/functions/v1/pool-addon`;
+// Default add-on prices (pence) if booking_addon_rates can't be read.
+// Mirrors the till: golf £7/ticket, tokens £4 per pack of 5. The config
+// table is the real source of truth; these are just a safe fallback.
+const GOLF_RATE_FALLBACK = 700;
+const TOKEN_RATE_FALLBACK = 400;
 type PriceWindow = {
   days_of_week: number[];
   start_time: string;
@@ -169,7 +174,29 @@ export default function AddReservationForm({
   const [poolAmountTouched, setPoolAmountTouched] = useState(false);
   const [priceWindows, setPriceWindows] = useState<PriceWindow[]>([]);
 
-  // Load pool price windows once (table form only) so the fee auto-fills.
+  // Optional golf-ticket add-on (🏌️) + token-pack add-on (🪙). Both ride on
+  // the SAME single pay-later link + confirmation email as pool — one link,
+  // one email, all lines. Quantities pre-fill from the party size (the
+  // enquiry's guest count) when ticked, and are freely editable; a manual
+  // edit is never overwritten if the party size later changes. Prices
+  // pre-fill from the configurable rate (booking_addon_rates) — edit to
+  // override per booking.
+  const [addGolf, setAddGolf] = useState(false);
+  const [golfQty, setGolfQty] = useState("");
+  const [golfQtyTouched, setGolfQtyTouched] = useState(false);
+  const [golfPrice, setGolfPrice] = useState(""); // £ per ticket, as typed
+  const [golfPriceTouched, setGolfPriceTouched] = useState(false);
+  const [golfRatePence, setGolfRatePence] = useState(GOLF_RATE_FALLBACK);
+
+  const [addTokens, setAddTokens] = useState(false);
+  const [tokenPacks, setTokenPacks] = useState("");
+  const [tokenPacksTouched, setTokenPacksTouched] = useState(false);
+  const [tokenPrice, setTokenPrice] = useState(""); // £ per pack, as typed
+  const [tokenPriceTouched, setTokenPriceTouched] = useState(false);
+  const [tokenRatePence, setTokenRatePence] = useState(TOKEN_RATE_FALLBACK);
+
+  // Load pool price windows + golf/token rates once (table form only) so
+  // the fees auto-fill. Non-fatal if any fail — the office can still type.
   useEffect(() => {
     if (kind !== "table") return;
     supabase()
@@ -181,6 +208,16 @@ export default function AddReservationForm({
       .then(({ data }) => {
         if (data) setPriceWindows(data as PriceWindow[]);
       });
+    supabase()
+      .from("booking_addon_rates")
+      .select("id,unit_pence")
+      .then(({ data }) => {
+        if (!data) return;
+        for (const row of data as { id: string; unit_pence: number }[]) {
+          if (row.id === "golf" && row.unit_pence > 0) setGolfRatePence(row.unit_pence);
+          if (row.id === "token_pack" && row.unit_pence > 0) setTokenRatePence(row.unit_pence);
+        }
+      });
   }, [kind]);
 
   // Auto-fill the pool fee from the rate until the office hand-edits it.
@@ -190,6 +227,30 @@ export default function AddReservationForm({
     const p = estimatePoolPence(priceWindows, date, poolTime, mins);
     setPoolAmount(p > 0 ? (p / 100).toFixed(2) : "");
   }, [addPool, date, poolTime, poolDuration, priceWindows, poolAmountTouched]);
+
+  // Golf: qty pre-fills from the party size; price from the golf rate.
+  // Both stop auto-filling the moment the office edits them by hand.
+  useEffect(() => {
+    if (!addGolf || golfQtyTouched) return;
+    const n = Math.max(1, parseInt(partySize, 10) || 1);
+    setGolfQty(String(n));
+  }, [addGolf, partySize, golfQtyTouched]);
+  useEffect(() => {
+    if (!addGolf || golfPriceTouched) return;
+    setGolfPrice((golfRatePence / 100).toFixed(2));
+  }, [addGolf, golfRatePence, golfPriceTouched]);
+
+  // Tokens: packs pre-fill to 1 per guest (editable down to 0); price from
+  // the token rate. Both stop auto-filling once the office edits them.
+  useEffect(() => {
+    if (!addTokens || tokenPacksTouched) return;
+    const n = Math.max(0, parseInt(partySize, 10) || 0);
+    setTokenPacks(String(n));
+  }, [addTokens, partySize, tokenPacksTouched]);
+  useEffect(() => {
+    if (!addTokens || tokenPriceTouched) return;
+    setTokenPrice((tokenRatePence / 100).toFixed(2));
+  }, [addTokens, tokenRatePence, tokenPriceTouched]);
 
   function reset() {
     setName("");
@@ -209,6 +270,16 @@ export default function AddReservationForm({
     setPoolTables("1");
     setPoolAmount("");
     setPoolAmountTouched(false);
+    setAddGolf(false);
+    setGolfQty("");
+    setGolfQtyTouched(false);
+    setGolfPrice("");
+    setGolfPriceTouched(false);
+    setAddTokens(false);
+    setTokenPacks("");
+    setTokenPacksTouched(false);
+    setTokenPrice("");
+    setTokenPriceTouched(false);
     setErr("");
     setOk("");
   }
@@ -256,18 +327,47 @@ export default function AddReservationForm({
         .single();
       if (error) throw error;
 
-      // Pool add-on — if the office ticked "Also add pool time", create the
-      // linked pool row + single-use Stripe pay link NOW, before the
-      // confirmation email so that email carries the pool line + Pay button.
-      // The table booking is already saved; a pool failure here doesn't undo
-      // it — we keep the form open and tell the office to add pool from the
-      // booking card instead.
-      let poolOk = !(kind === "table" && addPool);
+      // Add-ons — if the office ticked pool / golf / tokens, create them NOW,
+      // before the confirmation email so that email carries every added line
+      // behind ONE pay link. All of pool + golf + tokens go up in a SINGLE
+      // pool-addon call so the customer gets ONE combined pay-later link (not
+      // one per extra). The table booking is already saved; an add-on failure
+      // here doesn't undo it — we keep the form open and tell the office.
+      const golfQtyInt = Math.max(0, parseInt(golfQty, 10) || 0);
+      const tokenPacksInt = Math.max(0, parseInt(tokenPacks, 10) || 0);
+      const wantPool = kind === "table" && addPool;
+      const wantGolf = kind === "table" && addGolf && golfQtyInt > 0;
+      const wantTokens = kind === "table" && addTokens && tokenPacksInt > 0;
+      const anyExtra = wantPool || wantGolf || wantTokens;
+      let poolOk = !anyExtra;
       let poolMessage = "";
-      if (kind === "table" && addPool) {
-        const poolMins = Math.max(15, Math.min(600, parseInt(poolDuration, 10) || 60));
-        const poolTablesInt = Math.max(1, Math.min(4, parseInt(poolTables, 10) || 1));
-        const amtPence = Math.round((parseFloat(poolAmount) || 0) * 100);
+      if (anyExtra) {
+        const payload: Record<string, unknown> = {
+          parent_reservation_id: inserted.id,
+        };
+        if (wantPool) {
+          const poolMins = Math.max(15, Math.min(600, parseInt(poolDuration, 10) || 60));
+          const poolTablesInt = Math.max(1, Math.min(4, parseInt(poolTables, 10) || 1));
+          const amtPence = Math.round((parseFloat(poolAmount) || 0) * 100);
+          payload.pool = {
+            reservation_date: date,
+            start_time: poolTime,
+            duration_minutes: poolMins,
+            resource_count: poolTablesInt,
+            ...(amtPence > 0 ? { amount_pence: amtPence } : {}),
+          };
+        }
+        if (wantGolf) {
+          const unit = Math.round((parseFloat(golfPrice) || 0) * 100);
+          payload.golf = { qty: golfQtyInt, ...(unit > 0 ? { unit_pence: unit } : {}) };
+        }
+        if (wantTokens) {
+          const unit = Math.round((parseFloat(tokenPrice) || 0) * 100);
+          payload.tokens = {
+            packs: tokenPacksInt,
+            ...(unit > 0 ? { unit_pence: unit } : {}),
+          };
+        }
         try {
           const pr = await fetch(POOL_ADDON_URL, {
             method: "POST",
@@ -276,24 +376,21 @@ export default function AddReservationForm({
               apikey: SUPABASE_ANON_KEY,
               Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
             },
-            body: JSON.stringify({
-              parent_reservation_id: inserted.id,
-              reservation_date: date,
-              start_time: poolTime,
-              duration_minutes: poolMins,
-              resource_count: poolTablesInt,
-              ...(amtPence > 0 ? { amount_pence: amtPence } : {}),
-            }),
+            body: JSON.stringify(payload),
           });
           const pj = await pr.json().catch(() => ({}));
           if (pr.ok) {
             poolOk = true;
-            poolMessage = " Pool time added — the pay link is on the booking.";
+            const total =
+              typeof pj.amount_pence === "number"
+                ? ` (£${(pj.amount_pence / 100).toFixed(2)})`
+                : "";
+            poolMessage = ` Extras added${total} — one pay link is on the booking.`;
           } else {
-            poolMessage = ` (Pool add-on failed: ${pj.error || `HTTP ${pr.status}`}.)`;
+            poolMessage = ` (Add-ons failed: ${pj.error || `HTTP ${pr.status}`}.)`;
           }
         } catch (e2) {
-          poolMessage = ` (Pool add-on errored: ${e2 instanceof Error ? e2.message : String(e2)})`;
+          poolMessage = ` (Add-ons errored: ${e2 instanceof Error ? e2.message : String(e2)})`;
         }
       }
 
@@ -369,7 +466,7 @@ export default function AddReservationForm({
       // 🎱 button on the booking card instead. Don't reset/close.
       if (!poolOk) {
         setErr(
-          `Booking saved for ${name.trim()}, but the pool add-on didn't go through.${poolMessage} You can add it from the 🎱 button on the booking.`,
+          `Booking saved for ${name.trim()}, but the add-ons didn't go through.${poolMessage} You can add them from the booking card below.`,
         );
         onCreated();
         return;
@@ -609,6 +706,164 @@ export default function AddReservationForm({
                   <p className="mt-1 text-[10px] text-cream/45">
                     Auto from the pool rate — edit to override.
                   </p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Optional golf-ticket add-on — table bookings only. Rides on the
+            SAME single pay link + confirmation email as pool. Qty pre-fills
+            from the party size (the enquiry's guest count); edit freely. */}
+        {kind === "table" && (
+          <div className="rounded-lg border border-plonkYellow/25 bg-plonkYellow/5 px-4 py-3">
+            <label className="flex items-start gap-3 text-sm text-cream/90">
+              <input
+                type="checkbox"
+                checked={addGolf}
+                onChange={(e) => setAddGolf(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-plonkYellow"
+              />
+              <span>
+                <span className="font-semibold">🏌️ Also add golf</span>
+                <span className="mt-0.5 block text-xs text-cream/60">
+                  Golf tickets for the party. Rides on the same pay-later link
+                  and confirmation email as everything else — one link, one
+                  email. Count pre-fills from the party size.
+                </span>
+              </span>
+            </label>
+            {addGolf && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                    Golf tickets
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={golfQty}
+                    onChange={(e) => {
+                      setGolfQtyTouched(true);
+                      setGolfQty(e.target.value);
+                    }}
+                    className={inputCls + " mt-1"}
+                  />
+                  <p className="mt-1 text-[10px] text-cream/45">
+                    Pre-filled from the party size — edit to override.
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                    Price each (£)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.50"
+                    value={golfPrice}
+                    onChange={(e) => {
+                      setGolfPriceTouched(true);
+                      setGolfPrice(e.target.value);
+                    }}
+                    className={inputCls + " mt-1"}
+                  />
+                  <p className="mt-1 text-[10px] text-cream/45">
+                    Auto from the golf rate — edit to override.
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                    Line total
+                  </label>
+                  <div className="mt-1 rounded-lg border border-cream/10 bg-ink/40 px-3 py-2 text-sm text-cream/80">
+                    £
+                    {(
+                      (Math.max(0, parseInt(golfQty, 10) || 0) *
+                        (parseFloat(golfPrice) || 0) *
+                        100) /
+                      100
+                    ).toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Optional token-pack add-on — table bookings only. Packs of 5
+            tokens. Rides on the same single pay link + email. Packs pre-fill
+            to 1 per guest (editable down to 0). */}
+        {kind === "table" && (
+          <div className="rounded-lg border border-plonkYellow/25 bg-plonkYellow/5 px-4 py-3">
+            <label className="flex items-start gap-3 text-sm text-cream/90">
+              <input
+                type="checkbox"
+                checked={addTokens}
+                onChange={(e) => setAddTokens(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-plonkYellow"
+              />
+              <span>
+                <span className="font-semibold">🪙 Also add tokens</span>
+                <span className="mt-0.5 block text-xs text-cream/60">
+                  Packs of 5 game tokens. Rides on the same pay-later link and
+                  confirmation email. Pre-fills to one pack per guest — edit
+                  down to 0 if they don't want any.
+                </span>
+              </span>
+            </label>
+            {addTokens && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                    Token packs (×5)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={tokenPacks}
+                    onChange={(e) => {
+                      setTokenPacksTouched(true);
+                      setTokenPacks(e.target.value);
+                    }}
+                    className={inputCls + " mt-1"}
+                  />
+                  <p className="mt-1 text-[10px] text-cream/45">
+                    Pre-filled from the party size — edit to override.
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                    Price per pack (£)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.50"
+                    value={tokenPrice}
+                    onChange={(e) => {
+                      setTokenPriceTouched(true);
+                      setTokenPrice(e.target.value);
+                    }}
+                    className={inputCls + " mt-1"}
+                  />
+                  <p className="mt-1 text-[10px] text-cream/45">
+                    Auto from the token rate — edit to override.
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
+                    Line total
+                  </label>
+                  <div className="mt-1 rounded-lg border border-cream/10 bg-ink/40 px-3 py-2 text-sm text-cream/80">
+                    £
+                    {(
+                      Math.max(0, parseInt(tokenPacks, 10) || 0) *
+                      (parseFloat(tokenPrice) || 0)
+                    ).toFixed(2)}
+                  </div>
                 </div>
               </div>
             )}

@@ -476,9 +476,6 @@ function PoolBookingPageInner() {
   return (
     <main className="px-6 py-16">
       <div className="mx-auto max-w-3xl">
-        <div className="mb-4 text-center text-xs font-bold uppercase tracking-[0.3em] text-plonkPink">
-          {cfg?.product.customer_eyebrow || "Pool · 30-min slots"}
-        </div>
         <h1 className="text-center font-display text-5xl uppercase tracking-wider sm:text-6xl">
           {cfg?.product.customer_title || "Reserve a Pool Table"}
         </h1>

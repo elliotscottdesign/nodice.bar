@@ -51,6 +51,7 @@ async function createEventFromEnquiry(e: Enquiry): Promise<string> {
 }
 import {
   loadEnquiries,
+  loadScannerHeartbeat,
   loadEnquiryActivity,
   loadEnquiryById,
   archiveEnquiry,
@@ -73,7 +74,14 @@ import {
   checkDateAvailability,
   type DayAvailability,
   createEnquiryPaymentLink,
+  type PayLineItem,
+  loadPartyBuilderSections,
+  type PartyOption,
+  type PartySections,
   createEnquiryBooking,
+  loadPoolPriceWindows,
+  estimatePoolPence,
+  type PoolPriceWindow,
   type NewBooking,
   sendEnquiryEmail,
   sendEnquiryReply,
@@ -100,8 +108,15 @@ import {
   type LeadBucket,
   type EnquiryType,
   ENQUIRY_TYPE_LABEL,
+  CARD_CATEGORIES,
 } from "@/lib/db/enquiries";
-import { setBarReservationStatus } from "@/lib/db/barReservations";
+import {
+  setBarReservationStatus,
+  loadBarReservationById,
+  updateBarReservation,
+  setBarReservationBases,
+  type DbBarReservation,
+} from "@/lib/db/barReservations";
 import { lockBookingOrder } from "@/lib/db/bookingOrders";
 import BookingPreorder from "@/components/admin/BookingPreorder";
 import EventPosterStudio from "@/components/admin/EventPosterStudio";
@@ -178,6 +193,15 @@ const SORT_LABEL: Record<SortKey, string> = {
   size: "Biggest group",
 };
 
+// Suggested-genre chip styling (advisory "Could be…" tag on a card). "enquiries"
+// has no chip — it's the expected default.
+const GENRE_CHIP: Record<string, { label: string; cls: string }> = {
+  operations: { label: "Operations", cls: "border-sky-500/40 text-sky-300" },
+  partnerships: { label: "Partnership", cls: "border-fuchsia-500/40 text-fuchsia-300" },
+  advertising: { label: "Advertising", cls: "border-amber-400/40 text-amber-300" },
+  spam: { label: "Spam", cls: "border-red-500/50 text-red-300" },
+};
+
 function sortEnquiries(
   arr: Enquiry[],
   key: SortKey,
@@ -210,6 +234,160 @@ function toBullets(text: string): string[] {
     parts = parts[0].split(/(?<=[.!?])\s+(?=[A-Z0-9])/).map((s) => s.trim()).filter(Boolean);
   }
   return parts.map((p) => p.replace(/^[-•*]\s*/, "")).filter(Boolean);
+}
+
+// Trim a message down to just the new, relevant text: drop the quoted
+// reply-chain ("On <date> … wrote:" + >-prefixed lines) and the trailing
+// signature block (after a "-- " delimiter). Returns both the clean text and
+// the raw, so the UI can offer "show full email". Never returns empty when the
+// raw had content — if the whole thing was quote/signature, hadMore is true and
+// clean is "" so the UI shows a tidy placeholder.
+function trimMessageBody(raw: string): { clean: string; hadMore: boolean } {
+  const full = (raw || "").replace(/\r\n/g, "\n");
+  if (!full.trim()) return { clean: "", hadMore: false };
+  let lines = full.split("\n");
+
+  const cutAt = (test: (l: string) => boolean) => {
+    for (let i = 0; i < lines.length; i++) {
+      if (test(lines[i])) {
+        lines = lines.slice(0, i);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Quoted-reply header: "On <date> … wrote:" (Gmail / Apple Mail).
+  cutAt((l) => /^\s*On\b.*\bwrote:\s*$/i.test(l));
+  // First run of quoted (">") lines onward.
+  cutAt((l) => /^\s*>/.test(l));
+  // "-----Original Message-----" / "From: … Sent: …" Outlook-style headers.
+  cutAt((l) => /^\s*-{2,}\s*Original Message\s*-{2,}\s*$/i.test(l));
+  // Signature delimiter "-- " (standard) — only cut if it's a lone marker line.
+  cutAt((l) => /^--\s?$/.test(l));
+
+  const clean = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const hadMore = clean.length < full.trim().length;
+  return { clean, hadMore };
+}
+
+// A single conversation message body — shows just the new text by default,
+// with a tap to reveal the full raw email (quotes + signature).
+function MessageBody({ body }: { body: string }) {
+  const [full, setFull] = useState(false);
+  const { clean, hadMore } = trimMessageBody(body);
+  const shown = full ? (body || "").replace(/\r\n/g, "\n").trim() : clean;
+  return (
+    <div>
+      {shown ? (
+        <div className="whitespace-pre-wrap text-cream/85">{shown}</div>
+      ) : (
+        <div className="text-[11px] italic text-cream/35">
+          (No new text — just the quoted email below.)
+        </div>
+      )}
+      {hadMore && (
+        <button
+          type="button"
+          onClick={() => setFull((v) => !v)}
+          className="mt-1 text-[9px] font-bold uppercase tracking-wider text-cream/35 hover:text-cream/60"
+        >
+          {full ? "Hide quoted / signature" : "Show full email"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// Inline tag picker on a board card — tap the tag to re-file the enquiry
+// without opening it. Stops the click from opening the drawer.
+function CardTagPicker({
+  value,
+  onPick,
+  segment,
+}: {
+  value: EnquiryType | null | undefined;
+  onPick: (ty: EnquiryType) => void;
+  // "segment" renders as a filling part of a segmented control (used in the
+  // open drawer, next to Chase) instead of a small inline pill (the card).
+  segment?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (ev: MouseEvent) => {
+      if (ref.current && !ref.current.contains(ev.target as Node))
+        setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+  const cur = value || "other";
+  const isSet = !!value && value !== "other";
+  // Current label — a card category if it is one, else the legacy type label.
+  const curLabel =
+    CARD_CATEGORIES.find((c) => c.value === cur)?.label ??
+    ENQUIRY_TYPE_LABEL[cur as EnquiryType];
+  return (
+    <div
+      ref={ref}
+      className={segment ? "relative flex-1" : "relative inline-block"}
+    >
+      <button
+        type="button"
+        onClick={(ev) => {
+          ev.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title="Tap to change the category"
+        className={
+          segment
+            ? `w-full rounded-r-full px-2 py-1.5 font-bold uppercase tracking-wider transition ${
+                isSet
+                  ? "text-cream/75 hover:bg-cream/5 hover:text-plonkTeal"
+                  : "text-cream/40 hover:bg-cream/5 hover:text-plonkTeal/80"
+              }`
+            : `rounded border px-1.5 py-0.5 font-bold transition ${
+                isSet
+                  ? "border-cream/25 text-cream/75 hover:border-plonkTeal/60 hover:text-plonkTeal"
+                  : "border-dashed border-cream/20 text-cream/35 hover:border-plonkTeal/50 hover:text-plonkTeal/80"
+              }`
+        }
+      >
+        {isSet ? curLabel : "+ Tag"}
+        <span className="ml-0.5 opacity-50">▾</span>
+      </button>
+      {open && (
+        <div
+          onClick={(ev) => ev.stopPropagation()}
+          className={`absolute top-full z-50 mt-1 flex max-h-72 w-44 flex-col overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl ${
+            segment ? "right-0" : "left-0"
+          }`}
+        >
+          {CARD_CATEGORIES.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                if (c.value !== cur) onPick(c.value);
+                setOpen(false);
+              }}
+              className={`flex items-center justify-between whitespace-nowrap rounded px-2.5 py-1.5 text-left text-[11px] font-bold uppercase tracking-wider transition ${
+                c.value === cur
+                  ? "bg-plonkTeal/15 text-plonkTeal"
+                  : "text-cream/70 hover:bg-cream/10 hover:text-cream"
+              }`}
+            >
+              {c.label}
+              {c.value === cur && <span className="text-plonkTeal">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function escapeText(s: string): string {
@@ -341,11 +519,39 @@ function buildBrief(e: Enquiry): string {
   ].join("\n");
 }
 
+// Status colour scheme (founder, 10 Dec): New = blue, Pencilled = yellow,
+// Confirmed = green, Lost/cancelled = red. Used for card borders, the column
+// headers and the drawer stage pills so the whole CRM reads by status at a
+// glance.
 const STATUS_STYLE: Record<EnquiryStatus, string> = {
-  new: "border-cream/25 text-cream/80",
-  pencilled: "border-plonkYellow/60 text-plonkYellow",
-  confirmed: "border-plonkTeal/60 text-plonkTeal",
-  lost: "border-cream/15 text-cream/40",
+  new: "border-sky-500/60 text-sky-300",
+  pencilled: "border-amber-400/60 text-amber-300",
+  confirmed: "border-emerald-500/60 text-emerald-400",
+  lost: "border-red-500/55 text-red-400",
+};
+
+const STATUS_HEAD: Record<EnquiryStatus, { text: string; dot: string }> = {
+  new: { text: "text-sky-300", dot: "bg-sky-400" },
+  pencilled: { text: "text-amber-300", dot: "bg-amber-400" },
+  confirmed: { text: "text-emerald-400", dot: "bg-emerald-400" },
+  lost: { text: "text-red-400", dot: "bg-red-500" },
+};
+
+// Active-pill styling for the drawer stage mover, matching STATUS_HEAD.
+const STATUS_PILL_ACTIVE: Record<EnquiryStatus, string> = {
+  new: "border-sky-400 bg-sky-500/15 text-sky-300",
+  pencilled: "border-amber-400 bg-amber-400/15 text-amber-300",
+  confirmed: "border-emerald-400 bg-emerald-500/15 text-emerald-400",
+  lost: "border-red-500 bg-red-500/15 text-red-400",
+};
+
+// Active-segment fill for the segmented stage control (no border — the
+// segments share one outer border with dividers between them).
+const STATUS_SEG_ACTIVE: Record<EnquiryStatus, string> = {
+  new: "bg-sky-500/20 text-sky-300",
+  pencilled: "bg-amber-400/20 text-amber-300",
+  confirmed: "bg-emerald-500/20 text-emerald-400",
+  lost: "bg-red-500/20 text-red-400",
 };
 
 const SOURCES: EnquirySource[] = [
@@ -371,6 +577,72 @@ const EMPTY = {
   source: "bar_staff" as EnquirySource,
 };
 
+function syncAgo(ms: number): string {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+// Live "is the Gmail→CRM scanner alive?" light. Polls the scanner heartbeat
+// (every run stamps it) every 60s; green when it ran recently, amber if it's
+// gone quiet > 15 min (the scanner pings every ~5 min) or has never pinged.
+function SyncStatusChip() {
+  const [lastRun, setLastRun] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      loadScannerHeartbeat()
+        .then((v) => {
+          if (alive) {
+            setLastRun(v);
+            setLoaded(true);
+          }
+        })
+        .catch(() => {});
+    load();
+    const poll = setInterval(load, 60_000);
+    const tick = setInterval(() => {
+      if (alive) setNow(Date.now());
+    }, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+  }, []);
+
+  if (!loaded) return null;
+  const ms = lastRun ? now - new Date(lastRun).getTime() : null;
+  const stale = ms === null || ms > 15 * 60 * 1000;
+  const label =
+    ms === null ? "Email sync — awaiting first run" : `Email synced ${syncAgo(ms)}`;
+  return (
+    <span
+      title={
+        lastRun
+          ? `Gmail scanner last ran ${new Date(lastRun).toLocaleString("en-GB")}`
+          : "The Gmail scanner hasn't pinged yet — paste + run the updated script to light this up."
+      }
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${
+        stale
+          ? "border-amber-400/50 text-amber-300"
+          : "border-emerald-500/50 text-emerald-400"
+      }`}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "bg-emerald-400"}`}
+      />
+      {label}
+    </span>
+  );
+}
+
 export default function EnquiriesClient() {
   const [enquiries, setEnquiries] = useState<Enquiry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -378,9 +650,43 @@ export default function EnquiriesClient() {
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ ...EMPTY });
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenIdRaw] = useState<string | null>(null);
+  // Which enquiries have been opened, and when (epoch ms). Persisted locally so
+  // "unopened" survives refreshes. An enquiry counts as unopened if it's never
+  // been opened, or a newer customer reply has landed since it last was — so a
+  // green letter nags you to deal with it in the Saved / Follow-up piles.
+  const [openedMap, setOpenedMap] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("ndb_crm_opened_v1");
+      if (raw) setOpenedMap(JSON.parse(raw));
+    } catch {}
+  }, []);
+  const markOpened = useCallback((id: string) => {
+    setOpenedMap((prev) => {
+      const next = { ...prev, [id]: Date.now() };
+      try {
+        window.localStorage.setItem("ndb_crm_opened_v1", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+  // Opening the drawer marks it read.
+  const setOpenId = useCallback(
+    (id: string | null) => {
+      if (id) markOpened(id);
+      setOpenIdRaw(id);
+    },
+    [markOpened],
+  );
   const [bucket, setBucket] = useState<LeadBucket>("venue");
   const [typeFilter, setTypeFilter] = useState<EnquiryType | "all">("all");
+  // Genre filter. The genre the brain assigns is only a SUGGESTION ("could
+  // be…") — the human sorts/deletes. So the board shows EVERYTHING by default
+  // (nothing auto-hidden); flip this to focus on one genre. null genre = not
+  // yet classified.
+  const [genreFilter, setGenreFilter] = useState<string>("all");
   // Name / email search box (the only board that lacked one). Client-side,
   // case-insensitive substring — matches the golf/table/pool pages.
   const [search, setSearch] = useState("");
@@ -484,6 +790,8 @@ export default function EnquiriesClient() {
     const term = search.trim().toLowerCase();
     for (const e of enquiries) {
       if ((e.lead_bucket || "venue") !== bucket) continue;
+      if (genreFilter !== "all" && (e.genre || "enquiries") !== genreFilter)
+        continue;
       if (typeFilter !== "all" && (e.enquiry_type || "other") !== typeFilter)
         continue;
       if (onlyOwed && !flagsFor(e, activity[e.id], nowMs).owed) continue;
@@ -509,7 +817,7 @@ export default function EnquiriesClient() {
       }
     }
     return m;
-  }, [enquiries, bucket, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf, search]);
+  }, [enquiries, bucket, genreFilter, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf, search]);
 
   // How many open enquiries we owe a reply on, in this bucket (the badge count).
   const owedCount = useMemo(() => {
@@ -622,6 +930,17 @@ export default function EnquiriesClient() {
     return c;
   }, [enquiries, bucket]);
 
+  // Genre counts within the current bucket (null = enquiries), for the filter.
+  const genreCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const e of enquiries) {
+      if ((e.lead_bucket || "venue") !== bucket) continue;
+      const k = e.genre || "enquiries";
+      c[k] = (c[k] || 0) + 1;
+    }
+    return c;
+  }, [enquiries, bucket]);
+
   async function saveNew() {
     if (!draft.contact_name.trim() && !draft.event_type.trim()) {
       setErr("Give the enquiry at least a name or an event type.");
@@ -681,6 +1000,19 @@ export default function EnquiriesClient() {
     }
   }
 
+  // Re-tag an enquiry straight from its card (no need to open the drawer).
+  async function setType(id: string, ty: EnquiryType) {
+    setEnquiries((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, enquiry_type: ty } : e)),
+    ); // optimistic — chip flips instantly
+    try {
+      await updateEnquiry(id, { enquiry_type: ty });
+    } catch (e) {
+      setErr(describe(e, "Couldn't change the tag."));
+      await reload();
+    }
+  }
+
   const open =
     enquiries.find((e) => e.id === openId) ||
     (extraOpen && extraOpen.id === openId ? extraOpen : null);
@@ -689,7 +1021,10 @@ export default function EnquiriesClient() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-3xl">Enquiries</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-3xl">Enquiries</h1>
+            <SyncStatusChip />
+          </div>
           <Hint>
             <p className="mt-1 max-w-2xl text-xs text-cream/55">
               Every lead in one place. <b className="text-cream/75">New</b> = just
@@ -772,36 +1107,57 @@ export default function EnquiriesClient() {
         />
       </div>
 
-      {/* Type filter — only the types present in this bucket */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setTypeFilter("all")}
-          className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
-            typeFilter === "all"
-              ? "border-cream/60 bg-cream/10 text-cream"
-              : "border-cream/15 text-cream/50 hover:border-cream/40"
-          }`}
+      {/* Genre filter — show only real enquiries by default; the rest
+          (operations / partnerships / advertising / spam) are kept but hidden. */}
+      <div className="flex items-center gap-2">
+        <label className="text-[10px] font-bold uppercase tracking-wider text-cream/50">
+          Show
+        </label>
+        <select
+          value={genreFilter}
+          onChange={(e) => setGenreFilter(e.target.value)}
+          className="rounded-full border border-cream/20 bg-ink px-3 py-1.5 text-xs font-semibold text-cream focus:border-plonkPink focus:outline-none"
         >
-          All types
-        </button>
-        {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[])
-          .filter((ty) => (typeCounts[ty] || 0) > 0)
-          .map((ty) => (
-            <button
-              key={ty}
-              type="button"
-              onClick={() => setTypeFilter(ty)}
-              className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
-                typeFilter === ty
-                  ? "border-cream/60 bg-cream/10 text-cream"
-                  : "border-cream/15 text-cream/50 hover:border-cream/40"
-              }`}
-            >
-              {ENQUIRY_TYPE_LABEL[ty]}{" "}
-              <span className="opacity-60">{typeCounts[ty]}</span>
-            </button>
+          {([
+            ["enquiries", "Enquiries"],
+            ["operations", "Operations"],
+            ["partnerships", "Partnerships"],
+            ["advertising", "Advertising"],
+            ["spam", "Spam"],
+          ] as [string, string][]).map(([g, label]) => (
+            <option key={g} value={g}>
+              {label} ({genreCounts[g] || 0})
+            </option>
           ))}
+          <option value="all">
+            Everything ({Object.values(genreCounts).reduce((a, b) => a + b, 0)})
+          </option>
+        </select>
+      </div>
+
+      {/* Type filter — dropdown of the types present in this bucket */}
+      <div className="flex items-center gap-2">
+        <label className="text-[10px] font-bold uppercase tracking-wider text-cream/50">
+          Type
+        </label>
+        <select
+          value={typeFilter}
+          onChange={(e) =>
+            setTypeFilter(e.target.value as EnquiryType | "all")
+          }
+          className="rounded-full border border-cream/20 bg-ink px-3 py-1.5 text-xs font-semibold text-cream focus:border-plonkPink focus:outline-none"
+        >
+          <option value="all">
+            All types ({Object.values(typeCounts).reduce((a, b) => a + b, 0)})
+          </option>
+          {(Object.keys(ENQUIRY_TYPE_LABEL) as EnquiryType[])
+            .filter((ty) => (typeCounts[ty] || 0) > 0)
+            .map((ty) => (
+              <option key={ty} value={ty}>
+                {ENQUIRY_TYPE_LABEL[ty]} ({typeCounts[ty]})
+              </option>
+            ))}
+        </select>
       </div>
 
       {/* Controls: must-respond, sort, and Active / Saved / Archived views */}
@@ -1042,8 +1398,15 @@ export default function EnquiriesClient() {
             >
               <div className="mb-2 px-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-widest text-cream/70">
-                    {STATUS_LABEL[st]}
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 rounded-full ${STATUS_HEAD[st].dot}`}
+                    />
+                    <span
+                      className={`text-[11px] font-bold uppercase tracking-widest ${STATUS_HEAD[st].text}`}
+                    >
+                      {STATUS_LABEL[st]}
+                    </span>
                   </span>
                   <span className="text-[11px] text-cream/40">
                     {byStatus[st].length}
@@ -1059,6 +1422,15 @@ export default function EnquiriesClient() {
                   const followupDue =
                     !!e.followup_at &&
                     new Date(e.followup_at).getTime() <= nowMs;
+                  // "Needs opening" nag for the later piles (Saved / Follow-up):
+                  // never opened, or a newer reply has landed since we last did.
+                  const lastSeen = openedMap[e.id];
+                  const lastIn = activity[e.id]?.lastIn;
+                  const unopened =
+                    !lastSeen ||
+                    (!!lastIn && new Date(lastIn).getTime() > lastSeen);
+                  const showUnopened =
+                    unopened && (shelf === "saved" || shelf === "followup");
                   return (
                     <div
                       key={e.id}
@@ -1072,17 +1444,23 @@ export default function EnquiriesClient() {
                         }
                       }}
                       className={`group relative block w-full cursor-pointer rounded-lg border bg-ink/50 p-2.5 text-left transition hover:border-cream/40 ${
-                        f.overdue
-                          ? "border-red-500/60"
-                          : followupDue
-                            ? "border-amber-400/70 bg-amber-400/5"
-                            : STATUS_STYLE[e.status]
-                      }`}
+                        STATUS_STYLE[e.status]
+                      } ${followupDue ? "bg-amber-400/5" : ""}`}
                     >
                       <div className="flex items-start justify-between gap-1.5">
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold text-cream">
-                            {e.contact_name || e.event_type || "Untitled enquiry"}
+                          <div className="flex items-center gap-1.5 text-sm font-bold text-cream">
+                            {showUnopened && (
+                              <span
+                                title="Not opened yet — needs dealing with"
+                                className="shrink-0 text-teal-400"
+                              >
+                                <MailIcon />
+                              </span>
+                            )}
+                            <span className="truncate">
+                              {e.contact_name || e.event_type || "Untitled enquiry"}
+                            </span>
                           </div>
                           {e.event_type && e.contact_name && (
                             <div className="truncate text-[11px] text-cream/60">
@@ -1188,9 +1566,18 @@ export default function EnquiriesClient() {
                             {shortDate(new Date(e.followup_at))}
                           </span>
                         )}
-                        {e.enquiry_type && e.enquiry_type !== "other" && (
-                          <span className="rounded border border-cream/20 px-1.5 py-0.5 font-bold text-cream/70">
-                            {ENQUIRY_TYPE_LABEL[e.enquiry_type]}
+                        <CardTagPicker
+                          value={e.enquiry_type}
+                          onPick={(ty) => setType(e.id, ty)}
+                        />
+                        {/* Suggested genre — advisory only ("could be…"); the
+                            human confirms by keeping, archiving or deleting. */}
+                        {e.genre && e.genre !== "enquiries" && GENRE_CHIP[e.genre] && (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-bold ${GENRE_CHIP[e.genre].cls}`}
+                            title="Auto-sorter's guess — check and keep, archive or delete"
+                          >
+                            Could be {GENRE_CHIP[e.genre].label}
                           </span>
                         )}
                         {e.requested_date && (
@@ -1747,7 +2134,7 @@ function ComposeModal({
               {messages.length === 0 && (
                 <p className="text-[11px] text-cream/30">No messages yet.</p>
               )}
-              {messages.map((m) => (
+              {[...messages].reverse().map((m) => (
                 <div
                   key={m.id}
                   className="rounded-lg border border-cream/10 bg-ink/50 p-2 text-[11px]"
@@ -2065,6 +2452,347 @@ function QuickLinksEditor() {
   );
 }
 
+// A coloured break line between the drawer's major sections — a dot, a label
+// and a tinted rule, so the panel reads as distinct blocks instead of one wall
+// of text. Tones are written as full literal class names so Tailwind keeps them.
+const SECTION_TONES = {
+  teal: { dot: "bg-plonkTeal", text: "text-plonkTeal", line: "bg-plonkTeal/25" },
+  yellow: { dot: "bg-plonkYellow", text: "text-plonkYellow", line: "bg-plonkYellow/25" },
+  pink: { dot: "bg-plonkPink", text: "text-plonkPink", line: "bg-plonkPink/25" },
+  amber: { dot: "bg-amber-400", text: "text-amber-300", line: "bg-amber-400/25" },
+  cream: { dot: "bg-cream/50", text: "text-cream/55", line: "bg-cream/15" },
+} as const;
+
+function SectionDivider({
+  label,
+  tone = "cream",
+}: {
+  label: string;
+  tone?: keyof typeof SECTION_TONES;
+}) {
+  const t = SECTION_TONES[tone];
+  return (
+    <div className="mb-3 mt-7 flex items-center gap-2">
+      <span className={`h-2 w-2 rounded-full ${t.dot}`} />
+      <span className={`text-[11px] font-bold uppercase tracking-widest ${t.text}`}>
+        {label}
+      </span>
+      <span className={`h-px flex-1 ${t.line}`} />
+    </div>
+  );
+}
+
+// Inline booking editor — when an enquiry is linked to a real table booking
+// (linked_kind='booking'), load that bar_reservations row and let the office
+// edit it right here: date, time, length, party size, contact + notes, and
+// flip its status. Writes straight to bar_reservations via updateBarReservation
+// / setBarReservationStatus, so changes show everywhere the booking appears
+// (calendar, bookings list, till). No more "notes/comms only" — the CRM can
+// actually change the booking.
+function BookingEditSection({
+  enquiry,
+  onReload,
+}: {
+  enquiry: Enquiry;
+  onReload: () => Promise<void>;
+}) {
+  const linked = enquiry.linked_kind === "booking" && !!enquiry.linked_id;
+  const [row, setRow] = useState<DbBarReservation | null>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [form, setForm] = useState<{
+    date: string;
+    time: string;
+    dur: string;
+    party: string;
+    name: string;
+    email: string;
+    phone: string;
+    notes: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!linked) {
+      setRow(null);
+      return;
+    }
+    loadBarReservationById(enquiry.linked_id)
+      .then((r) => {
+        if (alive) setRow(r);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [linked, enquiry.linked_id]);
+
+  if (!linked) return null;
+  if (!row)
+    return (
+      <div className="rounded-lg border border-cream/10 bg-ink/40 px-3 py-2 text-xs text-cream/40">
+        Loading the linked booking…
+      </div>
+    );
+
+  const prettyDate = (() => {
+    try {
+      return new Date(`${row.reservation_date}T${row.start_time}`).toLocaleDateString(
+        "en-GB",
+        { weekday: "short", day: "numeric", month: "short" },
+      );
+    } catch {
+      return row.reservation_date;
+    }
+  })();
+  const statusTone =
+    row.status === "paid" || row.status === "confirmed"
+      ? "text-plonkTeal"
+      : row.status === "cancelled" || row.status === "refunded"
+        ? "text-red-400"
+        : "text-plonkYellow";
+
+  function startEdit() {
+    if (!row) return;
+    setForm({
+      date: row.reservation_date,
+      time: row.start_time.slice(0, 5),
+      dur: String(row.duration_minutes),
+      party: String(row.party_size),
+      name: row.name || "",
+      email: row.email || "",
+      phone: row.phone || "",
+      notes: row.notes || "",
+    });
+    setMsg(null);
+    setOpen(true);
+  }
+
+  async function save() {
+    if (!form || !row) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      await updateBarReservation(row.id, {
+        reservation_date: form.date,
+        start_time: form.time,
+        duration_minutes: parseInt(form.dur, 10) || 60,
+        party_size: parseInt(form.party, 10) || 2,
+        name: form.name,
+        email: form.email,
+        phone: form.phone,
+        notes: form.notes,
+      });
+      const fresh = await loadBarReservationById(row.id);
+      if (fresh) setRow(fresh);
+      setOpen(false);
+      setMsg("Saved ✓ — updated everywhere this booking shows.");
+      await onReload();
+    } catch (e) {
+      setMsg(describe(e, "Couldn't save the booking."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changeStatus(s: DbBarReservation["status"]) {
+    if (!row) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      await setBarReservationStatus(row.id, s);
+      const fresh = await loadBarReservationById(row.id);
+      if (fresh) setRow(fresh);
+      await onReload();
+    } catch (e) {
+      setMsg(describe(e, "Couldn't change the status."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const pillCls =
+    "rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-plonkTeal/60 hover:text-plonkTeal disabled:opacity-40";
+
+  return (
+    <div className="rounded-xl border border-plonkTeal/30 bg-plonkTeal/5 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-bold text-cream/90">
+            🎟 {prettyDate} · {row.start_time.slice(0, 5)}
+          </div>
+          <div className="mt-0.5 text-xs text-cream/60">
+            {row.party_size} {row.party_size === 1 ? "guest" : "guests"} ·{" "}
+            {row.duration_minutes} min · {row.kind}
+          </div>
+        </div>
+        <span
+          className={`shrink-0 text-[10px] font-bold uppercase tracking-wider ${statusTone}`}
+        >
+          {row.status}
+        </span>
+      </div>
+
+      {!open ? (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <button type="button" onClick={startEdit} className={pillCls}>
+            ✏️ Edit booking
+          </button>
+          {row.status !== "confirmed" && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => changeStatus("confirmed")}
+              className={pillCls}
+            >
+              ✓ Confirm
+            </button>
+          )}
+          {row.status !== "cancelled" && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => changeStatus("cancelled")}
+              className="rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-red-500/60 hover:text-red-400 disabled:opacity-40"
+            >
+              Cancel booking
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="mt-3 space-y-2">
+          {/* Big Save at the TOP-right so it's always one tap away */}
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-plonkTeal">
+              Edit booking
+            </span>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={save}
+              className="rounded-full bg-plonkTeal px-6 py-2.5 text-sm font-bold uppercase tracking-wider text-ink shadow-lg transition hover:brightness-110 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "💾 Save booking"}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Date
+              </span>
+              <DatePickerInput
+                value={form!.date}
+                onChange={(iso: string) =>
+                  setForm((f) => (f ? { ...f, date: iso } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream focus:border-plonkTeal focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Time
+              </span>
+              <input
+                type="time"
+                value={form!.time}
+                onChange={(e) =>
+                  setForm((f) => (f ? { ...f, time: e.target.value } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Length (min)
+              </span>
+              <input
+                type="number"
+                min={30}
+                step={30}
+                value={form!.dur}
+                onChange={(e) =>
+                  setForm((f) => (f ? { ...f, dur: e.target.value } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cream/45">
+                Party size
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={form!.party}
+                onChange={(e) =>
+                  setForm((f) => (f ? { ...f, party: e.target.value } : f))
+                }
+                className="mt-0.5 w-full rounded-md border border-cream/20 bg-ink px-2.5 py-1.5 text-sm text-cream"
+              />
+            </label>
+          </div>
+          <input
+            value={form!.name}
+            onChange={(e) =>
+              setForm((f) => (f ? { ...f, name: e.target.value } : f))
+            }
+            placeholder="Name"
+            className={inputCls}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              value={form!.email}
+              onChange={(e) =>
+                setForm((f) => (f ? { ...f, email: e.target.value } : f))
+              }
+              placeholder="Email"
+              className={inputCls}
+            />
+            <input
+              value={form!.phone}
+              onChange={(e) =>
+                setForm((f) => (f ? { ...f, phone: e.target.value } : f))
+              }
+              placeholder="Phone"
+              className={inputCls}
+            />
+          </div>
+          <textarea
+            value={form!.notes}
+            onChange={(e) =>
+              setForm((f) => (f ? { ...f, notes: e.target.value } : f))
+            }
+            rows={2}
+            placeholder="Booking notes…"
+            className={inputCls}
+          />
+          {/* Big Save at the BOTTOM-right too — Cancel sits on the left */}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setOpen(false)}
+              className="rounded-full border border-cream/20 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-cream/60 disabled:opacity-40"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={save}
+              className="rounded-full bg-plonkTeal px-6 py-2.5 text-sm font-bold uppercase tracking-wider text-ink shadow-lg transition hover:brightness-110 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "💾 Save booking"}
+            </button>
+          </div>
+        </div>
+      )}
+      {msg && <p className="mt-2 text-[11px] text-cream/65">{msg}</p>}
+    </div>
+  );
+}
+
 function EnquiryDrawer({
   enquiry,
   onClose,
@@ -2088,8 +2816,15 @@ function EnquiryDrawer({
   const [note, setNote] = useState("");
   const [notes, setNotes] = useState(enquiry.notes);
   const [editNotes, setEditNotes] = useState(false);
+  const [chaseOpen, setChaseOpen] = useState(false);
+  const [fulfilOpen, setFulfilOpen] = useState(false);
+  // Which bottom-bar panel is expanded (notes / add-note / invitation maker).
+  const [bottomPanel, setBottomPanel] = useState<
+    "notes" | "note" | "invite" | null
+  >(null);
   const [sending, setSending] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [avail, setAvail] = useState<DayAvailability | null>(null);
   const [fuDate, setFuDate] = useState(
     enquiry.followup_at ? enquiry.followup_at.slice(0, 10) : "",
@@ -2132,6 +2867,9 @@ function EnquiryDrawer({
   useEffect(() => {
     setNotes(enquiry.notes);
     setEditNotes(false);
+    setChaseOpen(false);
+    setFulfilOpen(false);
+    setBottomPanel(null);
     loadEnquiryMessages(enquiry.id)
       .then(setMessages)
       .catch(() => setMessages([]));
@@ -2158,8 +2896,8 @@ function EnquiryDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70">
-      <div className="h-full w-full max-w-md overflow-y-auto border-l border-cream/15 bg-ink p-5">
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/70 sm:p-6">
+      <div className="h-full w-full max-w-4xl overflow-y-auto border-x border-cream/15 bg-ink p-5 sm:rounded-2xl sm:border sm:shadow-2xl">
         <div className="mb-3 flex items-start justify-between gap-2">
           <h2 className="font-display text-2xl">
             {enquiry.contact_name || enquiry.event_type || "Enquiry"}
@@ -2173,23 +2911,203 @@ function EnquiryDrawer({
           </button>
         </div>
 
-        {/* Stage mover */}
-        <div className="mb-4 flex flex-wrap gap-1.5">
-          {STATUS_ORDER.map((st) => (
+        {/* Stage mover — one segmented control: NEW · PENCILLED · CONFIRMED ·
+            LOST · CHASE · TAG. Chase opens the follow-up panel; Tag re-files the
+            enquiry (same categories as the card). */}
+        <div className="mb-4 flex w-full rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
+          {STATUS_ORDER.map((st, i) => (
             <button
               key={st}
               type="button"
               onClick={() => onMove(enquiry.id, st)}
-              className={`rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+              className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
+                i === 0 ? "rounded-l-full" : ""
+              } ${
                 enquiry.status === st
-                  ? "border-plonkTeal bg-plonkTeal/15 text-plonkTeal"
-                  : "border-cream/15 text-cream/60 hover:border-cream/40"
+                  ? STATUS_SEG_ACTIVE[st]
+                  : "text-cream/60 hover:bg-cream/5"
               }`}
             >
               {STATUS_LABEL[st]}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setChaseOpen((v) => !v)}
+            className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
+              chaseOpen || enquiry.followup_at
+                ? "bg-amber-400/20 text-amber-300"
+                : "text-cream/55 hover:bg-cream/5"
+            }`}
+            title="Follow-up date, pipeline and type"
+          >
+            ⚑ {enquiry.followup_at ? "Chase ·" : "Chase"}
+            <span
+              className={`ml-0.5 inline-block transition-transform ${chaseOpen ? "rotate-90" : ""}`}
+            >
+              ▸
+            </span>
+          </button>
+          <CardTagPicker
+            value={enquiry.enquiry_type}
+            onPick={(ty) => onSavedField({ enquiry_type: ty })}
+            segment
+          />
         </div>
+
+        {/* Action bar — moved up under the stage control, colour-coded with
+            opaque segments (founder, 16 Dec). Notes / + Note / Invite expand a
+            panel below; Save / Archive / Delete act. */}
+        <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
+          {(() => {
+            const n = toBullets(notes).length;
+            const tab = (
+              key: "notes" | "note" | "invite",
+              label: string,
+              base: string,
+              open: string,
+            ) => (
+              <button
+                type="button"
+                onClick={() => setBottomPanel((p) => (p === key ? null : key))}
+                className={`flex-1 border-r border-black/25 px-2 py-2 text-white transition ${
+                  bottomPanel === key ? open : base
+                }`}
+              >
+                {label}
+              </button>
+            );
+            return (
+              <>
+                {tab(
+                  "notes",
+                  n ? `Notes · ${n}` : "Notes",
+                  "bg-slate-600 hover:bg-slate-500",
+                  "bg-slate-400 ring-1 ring-inset ring-white/70",
+                )}
+                {tab(
+                  "note",
+                  "+ Note",
+                  "bg-sky-600 hover:bg-sky-500",
+                  "bg-sky-400 ring-1 ring-inset ring-white/70",
+                )}
+                {tab(
+                  "invite",
+                  "Invite",
+                  "bg-violet-600 hover:bg-violet-500",
+                  "bg-violet-400 ring-1 ring-inset ring-white/70",
+                )}
+                <button
+                  type="button"
+                  onClick={onSave}
+                  title="Save for later — keeps the email in Gmail, clears it from the list"
+                  className="flex-1 border-r border-black/25 bg-emerald-600 px-2 py-2 text-white transition hover:bg-emerald-500"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={onArchive}
+                  title="Archive — hide as not relevant and clear it out of the Gmail inbox"
+                  className="flex-1 border-r border-black/25 bg-amber-500 px-2 py-2 text-ink transition hover:bg-amber-400"
+                >
+                  Archive
+                </button>
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  title="Delete — remove from the CRM, archive the email out of Gmail"
+                  className="flex-1 bg-red-600 px-2 py-2 text-white transition hover:bg-red-500"
+                >
+                  Delete
+                </button>
+              </>
+            );
+          })()}
+        </div>
+
+        {bottomPanel === "notes" && (
+          <div className="mt-2 rounded-lg border border-cream/10 bg-ink/40 p-2.5">
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+                Booking notes
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (editNotes && notes !== enquiry.notes)
+                    onSavedField({ notes });
+                  setEditNotes((v) => !v);
+                }}
+                className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
+              >
+                {editNotes ? "Done" : "Edit"}
+              </button>
+            </div>
+            {editNotes ? (
+              <>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  onBlur={() => {
+                    if (notes !== enquiry.notes) onSavedField({ notes });
+                  }}
+                  rows={4}
+                  placeholder="One point per line…"
+                  className={inputCls}
+                />
+                <p className="mt-1 text-[9px] text-cream/35">
+                  One point per line — they show as bullets.
+                </p>
+              </>
+            ) : toBullets(notes).length ? (
+              <ul className="space-y-1">
+                {toBullets(notes).map((b, i) => (
+                  <li key={i} className="flex gap-1.5 text-sm text-cream/85">
+                    <span className="text-plonkTeal/70">•</span>
+                    <span>{b}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-cream/35">
+                No notes yet — tap Edit to add.
+              </p>
+            )}
+          </div>
+        )}
+
+        {bottomPanel === "note" && (
+          <div className="mt-2 flex gap-2">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addNote();
+              }}
+              placeholder="Add an internal note (team only)…"
+              className={inputCls}
+            />
+            <button
+              type="button"
+              onClick={addNote}
+              disabled={sending}
+              className="shrink-0 rounded-full border border-cream/25 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/70 disabled:opacity-40"
+            >
+              Add
+            </button>
+          </div>
+        )}
+
+        {bottomPanel === "invite" && (
+          <div className="mt-2">
+            <PosterSection enquiry={enquiry} onReload={onReload} defaultOpen />
+          </div>
+        )}
+
+        {chaseOpen && (
+          <>
+        <SectionDivider label="Chase & routing" tone="amber" />
 
         {/* Follow up — chase this customer on a date (default 7 days). Moves it
             to the Follow up section; when the date passes it turns amber and
@@ -2301,105 +3219,25 @@ function EnquiryDrawer({
             <span>Open in Events →</span>
           </a>
         )}
-
-        <FulfilmentSection enquiry={enquiry} onReload={onReload} />
-
-        <PosterSection enquiry={enquiry} onReload={onReload} />
-
-        <dl className="space-y-1.5 text-sm">
-          <Row k="Email" v={enquiry.contact_email} />
-          <Row k="Phone" v={enquiry.contact_phone} />
-          <Row k="Wants" v={enquiry.event_type} />
-          <Row
-            k="Date"
-            v={enquiry.requested_date || enquiry.date_flex || "—"}
-          />
-          <Row
-            k="Party"
-            v={enquiry.party_size ? `${enquiry.party_size}` : "—"}
-          />
-          <Row k="Budget" v={enquiry.budget} />
-          <Row k="Source" v={SOURCE_LABEL[enquiry.source]} />
-        </dl>
-
-        {/* Calendar availability for the requested date */}
-        {enquiry.requested_date && avail && (
-          <div
-            className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
-              avail.busy
-                ? "border-plonkYellow/40 bg-plonkYellow/10"
-                : "border-plonkTeal/40 bg-plonkTeal/10"
-            }`}
-          >
-            <div className="font-bold uppercase tracking-wider">
-              {avail.busy ? "⚠ That date's getting busy" : "✓ That date looks free"}
-            </div>
-            <div className="mt-1 text-cream/70">
-              {avail.tableCount
-                ? `${avail.tableCount} table booking${avail.tableCount > 1 ? "s" : ""} (${avail.tableCovers} covers)`
-                : "No table bookings"}
-              {avail.poolCount ? ` · ${avail.poolCount} pool` : ""}
-              {avail.events.length
-                ? ` · On: ${avail.events.slice(0, 3).join(", ")}`
-                : ""}
-            </div>
-          </div>
+          </>
         )}
 
-        <div className="mt-4">
-          <div className="mb-1 flex items-center justify-between">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-cream/55">
-              Notes
-            </p>
+        <SectionDivider label="Conversation" tone="pink" />
+
+        <div>
+          {messages.length > 1 && (
             <button
               type="button"
-              onClick={() => {
-                if (editNotes && notes !== enquiry.notes) onSavedField({ notes });
-                setEditNotes((v) => !v);
-              }}
-              className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/80 hover:underline"
+              onClick={() => setShowEarlier((v) => !v)}
+              className="mb-2 text-[10px] font-bold uppercase tracking-wider text-plonkPink/80 hover:underline"
             >
-              {editNotes ? "Done" : "Edit"}
+              {showEarlier
+                ? "▴ Hide earlier messages"
+                : `▾ Show the ${messages.length - 1} earlier message${messages.length - 1 === 1 ? "" : "s"}`}
             </button>
-          </div>
-          {editNotes ? (
-            <>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                onBlur={() => {
-                  if (notes !== enquiry.notes) onSavedField({ notes });
-                }}
-                rows={4}
-                placeholder="One point per line…"
-                className={inputCls}
-              />
-              <Hint>
-                <p className="mt-1 text-[9px] text-cream/35">
-                  One point per line — they show as bullets.
-                </p>
-              </Hint>
-            </>
-          ) : toBullets(notes).length ? (
-            <ul className="space-y-1">
-              {toBullets(notes).map((b, i) => (
-                <li key={i} className="flex gap-1.5 text-sm text-cream/85">
-                  <span className="text-plonkTeal/70">•</span>
-                  <span>{b}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-cream/35">No notes yet — tap Edit to add.</p>
           )}
-        </div>
-
-        <div className="mt-4">
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-widest text-cream/55">
-            Thread
-          </p>
           <div className="space-y-2">
-            {messages.map((m) => (
+            {(showEarlier ? [...messages].reverse() : messages.slice(-1)).map((m) => (
               <div
                 key={m.id}
                 className="rounded-lg border border-cream/10 bg-ink/40 p-2 text-xs"
@@ -2423,7 +3261,7 @@ function EnquiryDrawer({
                   {m.direction === "out" && <ReplyVia via={m.via} />}
                   <span>· {new Date(m.created_at).toLocaleString("en-GB")}</span>
                 </div>
-                <div className="whitespace-pre-wrap text-cream/85">{m.body}</div>
+                <MessageBody body={m.body} />
               </div>
             ))}
             {messages.length === 0 && (
@@ -2446,52 +3284,70 @@ function EnquiryDrawer({
               </p>
             )}
           </div>
+        </div>
 
-          {/* Internal note — team-only, never emailed */}
-          <div className="mt-2 flex gap-2">
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Add an internal note (team only)…"
-              className={inputCls}
-            />
-            <button
-              type="button"
-              onClick={addNote}
-              disabled={sending}
-              className="shrink-0 rounded-full border border-cream/25 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-cream/70 disabled:opacity-40"
+        {/* Booking & fulfilment — the heavy stuff (create booking, pool time,
+            payment, package builder, kitchen brief). Collapsed by default and
+            parked below the email thread so the drawer opens on the message. */}
+        <div className="mb-3 mt-7">
+          <button
+            type="button"
+            onClick={() => setFulfilOpen((v) => !v)}
+            className="flex w-full items-center gap-2"
+          >
+            <span className="h-2 w-2 rounded-full bg-plonkTeal" />
+            <span className="text-[11px] font-bold uppercase tracking-widest text-plonkTeal">
+              Booking & fulfilment
+            </span>
+            <span className="h-px flex-1 bg-plonkTeal/25" />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/70">
+              {fulfilOpen ? "Hide" : "Open"}
+            </span>
+            <span
+              className={`text-plonkTeal/70 transition-transform ${fulfilOpen ? "rotate-90" : ""}`}
             >
-              Note
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-6 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onSave}
-            className="inline-flex items-center gap-1.5 rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-plonkTeal/60 hover:text-plonkTeal"
-            title="Save for later — keeps the email in Gmail, clears it from the list"
-          >
-            <BookmarkIcon /> Save for later
-          </button>
-          <button
-            type="button"
-            onClick={onArchive}
-            className="inline-flex items-center gap-1.5 rounded-full border border-cream/25 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/70 transition hover:border-red-500/60 hover:text-red-400"
-            title="Archive — hide as not relevant and clear it out of the Gmail inbox"
-          >
-            <ArchiveIcon /> Archive
+              ▸
+            </span>
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onDelete}
-          className="mt-4 text-[11px] font-bold uppercase tracking-wider text-red-400/70 hover:underline"
-        >
-          Delete enquiry
-        </button>
+        {fulfilOpen && (
+          <>
+            {/* Calendar availability for the requested date */}
+            {enquiry.requested_date && avail && (
+              <div
+                className={`mb-3 rounded-lg border px-3 py-2 text-xs ${
+                  avail.busy
+                    ? "border-plonkYellow/40 bg-plonkYellow/10"
+                    : "border-plonkTeal/40 bg-plonkTeal/10"
+                }`}
+              >
+                <div className="font-bold uppercase tracking-wider">
+                  {avail.busy
+                    ? "⚠ That date's getting busy"
+                    : "✓ That date looks free"}
+                </div>
+                <div className="mt-1 text-cream/70">
+                  {avail.tableCount
+                    ? `${avail.tableCount} table booking${avail.tableCount > 1 ? "s" : ""} (${avail.tableCovers} covers)`
+                    : "No table bookings"}
+                  {avail.poolCount ? ` · ${avail.poolCount} pool` : ""}
+                  {avail.events.length
+                    ? ` · On: ${avail.events.slice(0, 3).join(", ")}`
+                    : ""}
+                </div>
+              </div>
+            )}
+
+            <FulfilmentSection enquiry={enquiry} onReload={onReload} />
+
+            {enquiry.linked_kind === "booking" && enquiry.linked_id && (
+              <div className="mt-3">
+                <BookingEditSection enquiry={enquiry} onReload={onReload} />
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {composeOpen && (
@@ -2499,7 +3355,12 @@ function EnquiryDrawer({
           enquiry={enquiry}
           messages={messages}
           onClose={() => setComposeOpen(false)}
-          onSent={refreshThread}
+          onSent={async () => {
+            await refreshThread();
+            // Refresh the board too, so the just-sent reply updates the card's
+            // activity (otherwise it keeps showing "Needs a reply").
+            await onReload();
+          }}
         />
       )}
     </div>
@@ -2516,12 +3377,14 @@ function EnquiryDrawer({
 function PosterSection({
   enquiry,
   onReload,
+  defaultOpen,
 }: {
   enquiry: Enquiry;
   onReload: () => Promise<void>;
+  defaultOpen?: boolean;
 }) {
   // Reopen holds the last poster — so if one's already saved, show it.
-  const [open, setOpen] = useState(!!enquiry.poster_url);
+  const [open, setOpen] = useState(defaultOpen ?? !!enquiry.poster_url);
   const recipe = (enquiry.poster_recipe || null) as Record<string, unknown> | null;
   const recStr = (k: string): string => {
     const v = recipe?.[k];
@@ -2550,7 +3413,7 @@ function PosterSection({
     setTitle(recStr("_title") || enquiry.event_type || enquiry.contact_name || "");
     setDate(recStr("_date") || enquiry.requested_date || "");
     setTime(recStr("_time"));
-    setOpen(!!enquiry.poster_url);
+    setOpen(defaultOpen ?? !!enquiry.poster_url);
     setSaved("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enquiry.id]);
@@ -2728,6 +3591,404 @@ function PosterSection({
 //  • Email: one-click branded email to the client (summary link + pay link).
 //  • Kitchen/bar pre-event brief (copy/print).
 //  • Shareable client summary link.
+// Party-package builder — three sections (Food · Drinks · Entertainment) read
+// LIVE from the planner sources (xmas-packages + On A Roll Xmas menu, with the
+// public builder's fallbacks so it's never blank), priced per head × guests,
+// plus custom rows. There's also a straight "flat total" path that bypasses the
+// basket. Builds ONE Stripe link and stamps it on the enquiry.
+function PartyPackageBuilder({
+  enquiry,
+  onReload,
+}: {
+  enquiry: Enquiry;
+  onReload: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [sections, setSections] = useState<PartySections | null>(null);
+  const [guests, setGuests] = useState(
+    enquiry.party_size ? String(enquiry.party_size) : "",
+  );
+  const [picks, setPicks] = useState<Record<string, number>>({});
+  const [custom, setCustom] = useState<
+    { id: number; name: string; price: string; qty: string }[]
+  >([]);
+  const [flatStr, setFlatStr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [flatBusy, setFlatBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    if (open && sections === null) {
+      loadPartyBuilderSections()
+        .then(setSections)
+        .catch(() => setSections({ food: [], drinks: [], entertainment: [] }));
+    }
+  }, [open, sections]);
+
+  const g = Math.max(0, Math.round(Number(guests) || 0));
+  const money = (p: number) => `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
+
+  const allItems = sections
+    ? [...sections.food, ...sections.drinks, ...sections.entertainment]
+    : [];
+  const lineItems: PayLineItem[] = [];
+  for (const o of allItems) {
+    const n = picks[o.id] || 0;
+    if (n <= 0 || g <= 0) continue;
+    const quantity = o.perHead ? n * g : g;
+    lineItems.push({
+      name: o.perHead ? `${o.name} (×${n}/head)` : `${o.name} (${g} guests)`,
+      amount_pence: Math.round(o.price * 100),
+      quantity,
+    });
+  }
+  for (const c of custom) {
+    const p = Number(c.price);
+    const q = Math.round(Number(c.qty) || 0);
+    if (Number.isFinite(p) && p > 0 && q > 0)
+      lineItems.push({
+        name: (c.name || "").trim() || "Extra",
+        amount_pence: Math.round(p * 100),
+        quantity: q,
+      });
+  }
+  const totalPence = lineItems.reduce(
+    (s, l) => s + l.amount_pence * l.quantity,
+    0,
+  );
+
+  function setPer(id: string, delta: number) {
+    setPicks((prev) => ({ ...prev, [id]: Math.max(0, (prev[id] || 0) + delta) }));
+  }
+  function toggle(id: string) {
+    setPicks((prev) => ({ ...prev, [id]: prev[id] ? 0 : 1 }));
+  }
+
+  async function createBasket() {
+    if (!lineItems.length) {
+      setErr("Pick at least one product and set the guest count.");
+      return;
+    }
+    if (totalPence < 100) {
+      setErr("Package total must be at least £1.");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await createEnquiryPaymentLink(
+        enquiry.id,
+        totalPence,
+        `${enquiry.event_type || "Party"} package`,
+        lineItems,
+      );
+      setMsg("Combined pay link ready — it's in the payment box above, to send.");
+      await onReload();
+    } catch (e) {
+      setErr(describe(e, "Couldn't create the package link."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createFlat() {
+    const pounds = Number(flatStr);
+    if (!Number.isFinite(pounds) || pounds < 1) {
+      setErr("Enter a flat total of at least £1.");
+      return;
+    }
+    setFlatBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await createEnquiryPaymentLink(
+        enquiry.id,
+        Math.round(pounds * 100),
+        enquiry.event_type || undefined,
+      );
+      setFlatStr("");
+      setMsg("Flat-total pay link ready — it's in the payment box above, to send.");
+      await onReload();
+    } catch (e) {
+      setErr(describe(e, "Couldn't create the payment link."));
+    } finally {
+      setFlatBusy(false);
+    }
+  }
+
+  const renderSection = (
+    title: string,
+    items: PartyOption[],
+    emptyNote: string,
+  ) => (
+    <div className="space-y-1.5">
+      <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+        {title}
+      </p>
+      {items.length === 0 ? (
+        <p className="text-[11px] text-cream/40">{emptyNote}</p>
+      ) : (
+        items.map((o) =>
+          o.perHead ? (
+            <div
+              key={o.id}
+              className="flex items-center justify-between gap-2"
+            >
+              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                {o.name}{" "}
+                <span className="text-cream/45">
+                  {money(Math.round(o.price * 100))}/head
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPer(o.id, -1)}
+                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                >
+                  −
+                </button>
+                <span className="w-5 text-center text-sm text-cream">
+                  {picks[o.id] || 0}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPer(o.id, 1)}
+                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => toggle(o.id)}
+              className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition ${
+                (picks[o.id] || 0) > 0
+                  ? "border-plonkTeal/60 bg-plonkTeal/15"
+                  : "border-cream/15 hover:bg-cream/5"
+              }`}
+            >
+              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                {o.name}{" "}
+                <span className="text-cream/45">
+                  {money(Math.round(o.price * 100))}/head
+                </span>
+              </span>
+              <span
+                className={`shrink-0 text-[11px] font-bold ${(picks[o.id] || 0) > 0 ? "text-plonkTeal" : "text-cream/40"}`}
+              >
+                {(picks[o.id] || 0) > 0 ? "Added ✓" : "Add"}
+              </span>
+            </button>
+          ),
+        )
+      )}
+    </div>
+  );
+
+  return (
+    <div className="rounded-lg border border-plonkTeal/25 bg-plonkTeal/[0.04]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-3 py-2 text-left"
+      >
+        <span className="text-[11px] font-bold uppercase tracking-wider text-plonkTeal">
+          🎉 Build a party package
+        </span>
+        <span className="text-[11px] text-cream/50">
+          {open ? "▾" : "▸"} food · drinks · entertainment
+        </span>
+      </button>
+
+      {open && (
+        <div className="space-y-3 border-t border-plonkTeal/15 px-3 py-3">
+          {/* Guests */}
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-cream/60">
+              Guests
+            </label>
+            <input
+              value={guests}
+              onChange={(e) => setGuests(e.target.value)}
+              inputMode="numeric"
+              placeholder="e.g. 15"
+              className="w-20 rounded-md border border-cream/20 bg-ink px-2 py-1 text-sm text-cream placeholder:text-cream/35"
+            />
+            <span className="text-[11px] text-cream/45">
+              per-head prices × guests
+            </span>
+          </div>
+
+          {sections === null ? (
+            <p className="text-[11px] text-cream/50">Loading live options…</p>
+          ) : (
+            <>
+              {renderSection(
+                "🍔 Food (per head)",
+                sections.food,
+                "No food packages published in the On A Roll Xmas menu — add one as a custom row below.",
+              )}
+              {renderSection("🍸 Drinks (per head)", sections.drinks, "None set.")}
+              {renderSection(
+                "🎯 Games & entertainment (per head)",
+                sections.entertainment,
+                "None set.",
+              )}
+            </>
+          )}
+
+          {/* Custom rows — anything bespoke (separate golf/tokens, deposit, etc.) */}
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
+              Custom rows
+            </p>
+            {custom.map((c) => (
+              <div key={c.id} className="flex items-center gap-1.5">
+                <input
+                  value={c.name}
+                  onChange={(e) =>
+                    setCustom((prev) =>
+                      prev.map((x) =>
+                        x.id === c.id ? { ...x, name: e.target.value } : x,
+                      ),
+                    )
+                  }
+                  placeholder="Item"
+                  className="min-w-0 flex-1 rounded-md border border-cream/20 bg-ink px-2 py-1 text-[12px] text-cream placeholder:text-cream/35"
+                />
+                <div className="relative w-20 shrink-0">
+                  <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-cream/50">
+                    £
+                  </span>
+                  <input
+                    value={c.price}
+                    onChange={(e) =>
+                      setCustom((prev) =>
+                        prev.map((x) =>
+                          x.id === c.id ? { ...x, price: e.target.value } : x,
+                        ),
+                      )
+                    }
+                    inputMode="decimal"
+                    placeholder="0"
+                    className="w-full rounded-md border border-cream/20 bg-ink py-1 pl-5 pr-1.5 text-[12px] text-cream placeholder:text-cream/35"
+                  />
+                </div>
+                <span className="text-cream/40">×</span>
+                <input
+                  value={c.qty}
+                  onChange={(e) =>
+                    setCustom((prev) =>
+                      prev.map((x) =>
+                        x.id === c.id ? { ...x, qty: e.target.value } : x,
+                      ),
+                    )
+                  }
+                  inputMode="numeric"
+                  placeholder="qty"
+                  className="w-14 shrink-0 rounded-md border border-cream/20 bg-ink px-2 py-1 text-[12px] text-cream placeholder:text-cream/35"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustom((prev) => prev.filter((x) => x.id !== c.id))
+                  }
+                  className="shrink-0 text-cream/40 hover:text-red-400"
+                  aria-label="Remove row"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() =>
+                setCustom((prev) => [
+                  ...prev,
+                  { id: Date.now(), name: "", price: "", qty: "1" },
+                ])
+              }
+              className="text-[11px] font-semibold text-plonkTeal hover:underline"
+            >
+              + Add a custom row
+            </button>
+          </div>
+
+          {/* Running total */}
+          {lineItems.length > 0 && (
+            <div className="space-y-1 rounded-md border border-cream/10 bg-ink/60 p-2 text-[11px] text-cream/70">
+              {lineItems.map((l, i) => (
+                <div key={i} className="flex justify-between gap-2">
+                  <span className="min-w-0 truncate">
+                    {l.name} × {l.quantity}
+                  </span>
+                  <span className="shrink-0 text-cream/85">
+                    {money(l.amount_pence * l.quantity)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {err && <p className="text-[11px] text-red-400">{err}</p>}
+          {msg && <p className="text-[11px] text-plonkTeal">{msg}</p>}
+
+          <button
+            type="button"
+            onClick={createBasket}
+            disabled={busy || !lineItems.length}
+            className="w-full rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
+          >
+            {busy
+              ? "Creating…"
+              : lineItems.length
+                ? `Create combined link — ${money(totalPence)}`
+                : "Pick products to build a package"}
+          </button>
+
+          {/* Bypass — just set a flat total (works even when a link exists) */}
+          <div className="flex items-center gap-2 border-t border-cream/10 pt-3">
+            <span className="shrink-0 text-[10px] font-bold uppercase tracking-widest text-cream/45">
+              or flat total
+            </span>
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-cream/50">
+                £
+              </span>
+              <input
+                value={flatStr}
+                onChange={(e) => setFlatStr(e.target.value)}
+                inputMode="decimal"
+                placeholder="one total, no breakdown"
+                className="w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={createFlat}
+              disabled={flatBusy}
+              className="shrink-0 rounded-full border border-plonkTeal/60 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/15 disabled:opacity-40"
+            >
+              {flatBusy ? "…" : "Set total"}
+            </button>
+          </div>
+
+          <p className="text-[10px] text-cream/40">
+            Makes one Stripe link and stamps it on this enquiry — then send it with
+            “Send client email”. Overwrites any existing link on this enquiry.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FulfilmentSection({
   enquiry,
   onReload,
@@ -2735,7 +3996,13 @@ function FulfilmentSection({
   enquiry: Enquiry;
   onReload: () => Promise<void>;
 }) {
-  const [open, setOpen] = useState(enquiry.status === "confirmed");
+  // Open the fulfilment panel by default when there's no booking yet, so the
+  // (pre-filled) "Create booking" form is visible up front — otherwise the
+  // only way to start a booking was hidden behind a collapsed accordion.
+  const [open, setOpen] = useState(
+    enquiry.status === "confirmed" ||
+      !(enquiry.linked_kind === "booking" && !!enquiry.linked_id),
+  );
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [payCopied, setPayCopied] = useState(false);
@@ -2753,6 +4020,40 @@ function FulfilmentSection({
   );
   const [bAmount, setBAmount] = useState("");
   const [bBusy, setBBusy] = useState(false);
+  // Fri/Sat "Book a Base": base(s) to assign on create (1 or 2). Base N = tables
+  // 2N-1 & 2N; written to bar_reservations.base_numbers after the booking is made.
+  const [bBases, setBBases] = useState<number[]>([]);
+  const bIsBaseNight = (() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(bDate)) return false;
+    const d = new Date(`${bDate}T00:00:00Z`).getUTCDay();
+    return d === 5 || d === 6;
+  })();
+  const toggleBBase = (n: number) =>
+    setBBases((prev) =>
+      prev.includes(n)
+        ? prev.filter((x) => x !== n)
+        : (prev.length >= 2 ? [...prev.slice(1), n] : [...prev, n]).sort((a, b) => a - b),
+    );
+  // Pool-time pricing — same windows the bookings-page add-on uses, so a pool
+  // booking auto-prices by date/time/duration (office can still override).
+  const [poolWindows, setPoolWindows] = useState<PoolPriceWindow[]>([]);
+  const [bAmountTouched, setBAmountTouched] = useState(false);
+  useEffect(() => {
+    loadPoolPriceWindows()
+      .then(setPoolWindows)
+      .catch(() => {});
+  }, []);
+  const poolEstimatePence =
+    bKind === "pool"
+      ? estimatePoolPence(poolWindows, bDate, bTime, Number(bDuration) || 0)
+      : 0;
+  // When pool is picked, keep the amount auto-filled from the estimate until
+  // the office types their own number.
+  useEffect(() => {
+    if (bKind === "pool" && !bAmountTouched && poolEstimatePence > 0) {
+      setBAmount((poolEstimatePence / 100).toFixed(2));
+    }
+  }, [bKind, bAmountTouched, poolEstimatePence]);
   // Bumped to force the pre-order panel to reload its lock state after the
   // confirmation email locks the order.
   const [preorderRefresh, setPreorderRefresh] = useState(0);
@@ -2779,6 +4080,14 @@ function FulfilmentSection({
         party_size: party,
         amount_pence: bAmount ? Math.round(Number(bAmount) * 100) : undefined,
       });
+      // Fri/Sat base(s): stamp them onto the new booking (shared with the till).
+      if (bKind === "table" && bBases.length && r.reservation_id) {
+        try {
+          await setBarReservationBases(r.reservation_id, bBases);
+        } catch {
+          setFErr("Booking made, but the base didn't save — set it on the bookings page.");
+        }
+      }
       setFMsg(
         r.warning
           ? r.warning
@@ -2919,10 +4228,44 @@ function FulfilmentSection({
             </p>
           )}
 
+          {/* Enquiry at a glance — the details that used to live in a separate
+              "dead" section, folded in here next to the booking maker. */}
+          <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-lg border border-cream/10 bg-ink/40 p-2.5 text-xs">
+            {enquiry.event_type && (
+              <>
+                <dt className="text-cream/40 uppercase tracking-wider">Wants</dt>
+                <dd className="text-cream/85">{enquiry.event_type}</dd>
+              </>
+            )}
+            <dt className="text-cream/40 uppercase tracking-wider">Email</dt>
+            <dd className="truncate text-cream/85">{enquiry.contact_email || "—"}</dd>
+            {enquiry.contact_phone && (
+              <>
+                <dt className="text-cream/40 uppercase tracking-wider">Phone</dt>
+                <dd className="text-cream/85">{enquiry.contact_phone}</dd>
+              </>
+            )}
+            {enquiry.budget && (
+              <>
+                <dt className="text-cream/40 uppercase tracking-wider">Budget</dt>
+                <dd className="text-cream/85">{enquiry.budget}</dd>
+              </>
+            )}
+            <dt className="text-cream/40 uppercase tracking-wider">Source</dt>
+            <dd className="text-cream/85">{SOURCE_LABEL[enquiry.source]}</dd>
+          </dl>
+
+          {/* Party-package builder — live planner prices → one combined link.
+              Sits above the booking maker so staff plan the party first, then
+              create the booking (founder, 15 Dec). */}
+          <div className="mb-2">
+            <PartyPackageBuilder enquiry={enquiry} onReload={onReload} />
+          </div>
+
           {/* Add booking — writes a real reservation + (optional) pay link */}
           <div>
-            <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-cream/50">
-              Add booking
+            <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-plonkTeal/70">
+              ➕ New booking
             </p>
             {enquiry.linked_kind === "booking" && enquiry.linked_id ? (
               <a
@@ -2972,13 +4315,63 @@ function FulfilmentSection({
                     </span>
                     <input
                       value={bAmount}
-                      onChange={(e) => setBAmount(e.target.value)}
+                      onChange={(e) => {
+                        if (bKind === "pool") return; // pool fee is locked
+                        setBAmountTouched(true);
+                        setBAmount(e.target.value);
+                      }}
+                      readOnly={bKind === "pool"}
                       inputMode="decimal"
-                      placeholder="Amount (opt.)"
-                      className="w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35"
+                      placeholder={bKind === "pool" ? "Auto-priced" : "Amount (opt.)"}
+                      className={`w-full rounded-md border border-cream/20 bg-ink py-1.5 pl-6 pr-2.5 text-sm text-cream placeholder:text-cream/35 ${
+                        bKind === "pool" ? "cursor-not-allowed opacity-80" : ""
+                      }`}
                     />
                   </div>
                 </div>
+                {bKind === "table" && bIsBaseNight && (
+                  <div className="rounded-md border border-cream/15 bg-ink/40 p-2">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-plonkTeal/70">
+                      🪑 Base — Fri/Sat · pick 1 or 2
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => toggleBBase(n)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+                            bBases.includes(n)
+                              ? "bg-plonkYellow text-ink"
+                              : "border border-cream/15 text-cream/70 hover:bg-cream/5"
+                          }`}
+                        >
+                          Base {n}
+                          <span className="opacity-60">
+                            {" "}
+                            · T{n * 2 - 1}&amp;{n * 2}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[10px] text-cream/45">
+                      {bBases.length === 0
+                        ? "Assign a base for Fri/Sat."
+                        : bBases.length === 1
+                          ? `On Base ${bBases[0]}.`
+                          : `On Bases ${bBases.join(" & ")}.`}
+                    </p>
+                  </div>
+                )}
+                {bKind === "pool" && (
+                  <p className="text-[10px] text-cream/45">
+                    🔒 Pool fee locked to the standard rate (£6 / 30 min)
+                    {poolEstimatePence > 0
+                      ? ` — £${(poolEstimatePence / 100).toFixed(2)} for ${bDuration || 0} min`
+                      : " — set date, time & minutes"}
+                    . Can&apos;t be mistyped.
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={createBooking}
@@ -2989,8 +4382,10 @@ function FulfilmentSection({
                 </button>
                 <Hint>
                   <p className="text-[10px] text-cream/40">
-                    Writes a real reservation (holds the slot) + a pay link if you
-                    add an amount. Then send the confirmation email below.
+                    Name, email &amp; phone are carried from this enquiry; date &amp;
+                    party are pre-filled. Writes a real reservation (holds the
+                    slot) + a pay link if you add an amount. Then send the
+                    confirmation email below.
                   </p>
                 </Hint>
               </div>
@@ -3192,14 +4587,3 @@ function Field({
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
-  if (!v) return null;
-  return (
-    <div className="flex gap-2">
-      <dt className="w-16 shrink-0 text-[11px] uppercase tracking-wider text-cream/40">
-        {k}
-      </dt>
-      <dd className="min-w-0 break-words text-cream/85">{v}</dd>
-    </div>
-  );
-}

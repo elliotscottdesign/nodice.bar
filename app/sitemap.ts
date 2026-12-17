@@ -22,8 +22,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
   }[] = [
     { path: "", priority: 1.0, changeFrequency: "weekly" },
     { path: "/bar", priority: 0.9, changeFrequency: "weekly" },
+    { path: "/food", priority: 0.9, changeFrequency: "weekly" },
     { path: "/pool", priority: 0.9, changeFrequency: "weekly" },
     { path: "/pingpong", priority: 0.9, changeFrequency: "weekly" },
+    { path: "/boardgames", priority: 0.7, changeFrequency: "monthly" },
+    { path: "/arcades", priority: 0.6, changeFrequency: "monthly" },
     // /worldcup archived 2026-07-23 — page redirects to /book, no longer
     // in the sitemap so search engines can drop it.
     { path: "/events", priority: 0.9, changeFrequency: "daily" },
@@ -33,6 +36,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     // Plonk Golf link in the header. Email-capture page until the
     // course opens.
     { path: "/minigolf", priority: 0.6, changeFrequency: "monthly" },
+    { path: "/dicegames", priority: 0.5, changeFrequency: "monthly" },
     { path: "/contact", priority: 0.7, changeFrequency: "monthly" },
     { path: "/book/pool", priority: 0.8, changeFrequency: "weekly" },
     { path: "/book/table", priority: 0.8, changeFrequency: "weekly" },

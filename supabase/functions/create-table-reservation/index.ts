@@ -113,25 +113,52 @@ const TABLE_SAME_DAY_CUTOFF_MIN = 15 * 60; // 15:00
 const TABLE_MIN_LEAD_MIN = 180; // 3 hours
 
 // =============================================================
-// Capacity gate (founder rule, 2026-10-13)
+// Capacity gate (founder rule, 10 Dec 2026)
 // =============================================================
-// Two easy-to-change knobs:
 //   MAX_PARTY_SIZE  — biggest single table group we take ONLINE (founder
 //                     2026-11-20: ONE number everywhere = 12). The hero
 //                     widget and /book/table both cap at this, and we
 //                     enforce it here so a crafted request can't beat it.
 //                     Groups over 12 are the email-the-office path, not an
-//                     online booking (mirrors PARTY_SIZE_MAX on /book/table
-//                     and bookable_products.table.max_party_size = 12).
-//   DAILY_CAPACITY  — how many covers (people) we'll auto-confirm across
-//                     ALL confirmed TABLE reservations on one date. Once
-//                     a new booking would push the day's confirmed covers
-//                     past this, we DON'T auto-confirm it — we hold it for
-//                     the office to review (the customer still gets a warm
-//                     "we'll be in touch" message, never a rejection).
-//                     This is a PER-DAY total, not per time-slot.
+//                     online booking.
+//   MAX_CONCURRENT_SEATED — how many people we'll seat AT ANY ONE TIME.
+//                     Replaces the old per-DAY 60-cover cap: we now count
+//                     every OVERLAPPING table booking (website + office/
+//                     CRM) and refuse a slot that would push the room past
+//                     22 seated at once. 2-hour windows (founder 10 Dec).
+//   HOLD_TTL_MIN    — a new online booking is a provisional HOLD until the
+//                     customer saves a £10/head card; it counts toward the
+//                     cap for this many minutes, then auto-releases.
 const MAX_PARTY_SIZE = 12;
-const DAILY_CAPACITY = 60;
+const MAX_CONCURRENT_SEATED = 22;
+const HOLD_TTL_MIN = 20;
+
+// =============================================================
+// "Book a Base" — Friday & Saturday nights (founder rule, 13 Dec 2026)
+// =============================================================
+// On busy Fri/Sat nights the floor converts to the "spaces / bases" layout at
+// 7pm (founder, 15 Dec 2026). From then a booking is a BASE: two tables with
+// under-seat storage and seating for SIX, held for the WHOLE NIGHT. Groups can
+// be any size — we seat 6, the rest are welcome standing. There are BASE_COUNT
+// bases, so the cap is a COUNT of bases (not a seat total): once all 5 are
+// taken it's full.
+//
+// BEFORE 7pm on Fri/Sat the floor is still normal tables (22-seat cap, 2-hour
+// windows) — so a customer can still book an early table, latest START 5pm
+// (2 hours before the 7pm switch, so a 2-hour table ends right as bases begin).
+// Sun–Thu are unchanged.
+const BASE_COUNT = 5; // bases bookable per Fri/Sat night (5 × 2 tables)
+const BASE_START = "19:00"; // 7pm — the floor goes to bases; a base is the whole night
+const BASE_DURATION_MIN = 300; // nominal 7pm→midnight; a base runs till close
+const BASE_LAST_TABLE_START = "17:00"; // Fri/Sat: last early-table start is 5pm
+function isBaseNight(iso: string): boolean {
+  const d = dayOfWeekUtc(iso);
+  return d === 5 || d === 6; // Friday or Saturday
+}
+
+// Shown when a slot (or every base) is full (founder copy, 10 Dec 2026).
+const FULL_MESSAGE =
+  "Sadly we are full at this time but you are welcome to come and take standing space at the bar or share the room with our other customers.";
 
 function timeToMin(t: string): number {
   const [h, m] = t.split(":").map(Number);
@@ -279,6 +306,32 @@ Deno.serve(async (req) => {
   if (!v.ok) return jsonResponse({ error: v.error }, { status: 400 });
   const input = v.input;
 
+  // Fri/Sat (founder 13 Dec 2026, revised 15 Dec 2026). The floor converts to
+  // bases at 7pm. The SERVER, not the client, decides which side of 7pm a
+  // booking falls on — so a crafted request can't dodge it, and office/CRM
+  // Fri/Sat bookings follow the same rule:
+  //   • start at/after 7pm → a BASE: normalise to the whole-night shape
+  //     (7pm, two tables, 5-base cap). party_size stays (the group's rough
+  //     headcount) — seating is 6, charged as £60.
+  //   • start before 7pm → a normal early table (22-seat cap, 2-hour window),
+  //     but the latest start is 5pm so it ends as bases begin. A crafted start
+  //     between 5pm and 7pm is refused (no table fits, bases aren't open yet).
+  const baseNight = isBaseNight(input.reservation_date);
+  const isBaseBooking = baseNight && timeToMin(input.start_time) >= timeToMin(BASE_START);
+  if (isBaseBooking) {
+    input.start_time = BASE_START;
+    input.duration_minutes = BASE_DURATION_MIN;
+    input.resource_count = 2; // a base is two tables
+  } else if (baseNight && timeToMin(input.start_time) > timeToMin(BASE_LAST_TABLE_START)) {
+    return jsonResponse(
+      {
+        error:
+          "On Friday & Saturday the last table starts at 5pm — after that the floor becomes whole-night bases from 7pm.",
+      },
+      { status: 423 },
+    );
+  }
+
   // Master kill-switch — admin flips this in /admin/products/table.
   const { data: product } = await db
     .from("bookable_products")
@@ -405,43 +458,119 @@ Deno.serve(async (req) => {
   }
 
   // ---------------------------------------------------------
-  // Auto-confirm vs hold for office review (founder 2026-10-13).
-  // Sum the covers ALREADY CONFIRMED across every table reservation on
-  // this SAME DATE (per-day, not per time-slot — a busy day is a busy
-  // day), add this booking's party, and:
-  //   total <= DAILY_CAPACITY  → auto-confirm, email the customer now.
-  //   total  > DAILY_CAPACITY  → DON'T auto-confirm. Save as 'pending'
-  //        so it lands in the office's review queue (/admin/table-
-  //        reservations → Pending), send the customer a warm "gone to
-  //        our office, we'll be in touch" message (NOT a guarantee), and
-  //        flag the office alert as needing a look.
-  // Only confirmed + paid rows count toward the running total — a pile
-  // of not-yet-reviewed 'pending' holds doesn't block the cap (they're
-  // not promised covers yet; the office confirms them, at which point
-  // they start to count).
+  // Concurrent seated-capacity gate (founder rule, 10 Dec 2026).
+  // Replaces the old per-DAY 60-cover cap. We seat at most
+  // MAX_CONCURRENT_SEATED people AT ANY ONE TIME, counting every
+  // OVERLAPPING table booking on this date — website AND office/CRM
+  // (both live in bar_reservations). A booking occupies
+  // [start, start+duration). The peak inside the new window occurs at
+  // an interval-start point, so we test the new start plus every
+  // existing start that lands inside the new window — exact and cheap.
+  //
+  // What counts toward a seat: confirmed/paid rows, PLUS live
+  // provisional holds (status='pending', hold_status='link_sent',
+  // deposit_hold_expires_at > now) — so two people can't grab the last
+  // seats at once while each is still saving a card. Expired holds stop
+  // counting (lazy release, swept below).
   // ---------------------------------------------------------
-  let confirmedCoversToday = 0;
-  {
-    const { data: sameDay, error: coverErr } = await db
-      .from("bar_reservations")
-      .select("party_size, status")
-      .eq("reservation_date", input.reservation_date)
-      .eq("kind", "table")
-      .in("status", ["confirmed", "paid"]);
-    if (coverErr) {
-      return jsonResponse(
-        { error: `Capacity lookup failed: ${coverErr.message}` },
-        { status: 500 },
-      );
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  // Lazy sweep: retire provisional holds whose save-a-card window lapsed,
+  // so stale rows neither block seats nor clutter the office. Only our own
+  // holds (hold_status='link_sent' with an expiry) — never office pendings
+  // (hold_status null) or confirmed rows (expiry null, never matches .lt).
+  await db
+    .from("bar_reservations")
+    .update({ status: "cancelled", hold_status: "cancelled", cancelled_at: nowIso })
+    .eq("kind", "table")
+    .eq("status", "pending")
+    .eq("hold_status", "link_sent")
+    .lt("deposit_hold_expires_at", nowIso);
+
+  const { data: sameDay, error: capErr } = await db
+    .from("bar_reservations")
+    .select(
+      "start_time, duration_minutes, party_size, status, hold_status, deposit_hold_expires_at",
+    )
+    .eq("reservation_date", input.reservation_date)
+    .eq("kind", "table")
+    .in("status", ["confirmed", "paid", "pending"]);
+  if (capErr) {
+    return jsonResponse(
+      { error: `Capacity lookup failed: ${capErr.message}` },
+      { status: 500 },
+    );
+  }
+
+  const liveRows = (sameDay ?? []).filter(
+    (row) =>
+      row.status === "confirmed" ||
+      row.status === "paid" ||
+      (row.status === "pending" &&
+        row.hold_status === "link_sent" &&
+        !!row.deposit_hold_expires_at &&
+        Date.parse(String(row.deposit_hold_expires_at)) > nowMs),
+  );
+
+  // A live row is a BASE when it starts at/after the 7pm switch on a base
+  // night; everything else is an early/normal seated table. The two caps are
+  // separate: bases count against the 5-base cap, early tables against the
+  // 22-seat cap. They never overlap in time (early tables end by 7pm).
+  const baseStartMin = timeToMin(BASE_START);
+  const isBaseRow = (row: { start_time: string | null }) =>
+    baseNight && !!row.start_time && timeToMin(String(row.start_time)) >= baseStartMin;
+
+  if (isBaseBooking) {
+    // Fri/Sat from 7pm: each live BASE is one base, whatever its party size.
+    // Cap is a count of bases, not a seat total. Office/CRM Fri/Sat base
+    // bookings sit in the same pool, so they count too. Early tables (before
+    // 7pm) are a different layout and don't count here.
+    const liveBases = liveRows.filter(isBaseRow);
+    if (liveBases.length >= BASE_COUNT) {
+      return jsonResponse({ error: FULL_MESSAGE, full: true }, { status: 409 });
     }
-    for (const row of sameDay ?? []) {
-      confirmedCoversToday += row.party_size ?? 0;
+  } else {
+    // Sun–Thu (and Fri/Sat BEFORE 7pm): 22 seated at any one time across
+    // overlapping 2-hour windows. The peak inside the new window is at an
+    // interval-start point, so we test the new start plus every existing
+    // start that lands inside it. Bases don't count (separate layout).
+    type Seg = { s: number; e: number; p: number };
+    const segs: Seg[] = [];
+    for (const row of liveRows) {
+      if (!row.start_time || isBaseRow(row)) continue;
+      const s = timeToMin(String(row.start_time));
+      const dur = Number(row.duration_minutes) || 120;
+      segs.push({ s, e: s + dur, p: Number(row.party_size) || 0 });
+    }
+    const newStart = timeToMin(input.start_time);
+    const newEnd = newStart + input.duration_minutes;
+    const points = [
+      newStart,
+      ...segs.map((g) => g.s).filter((s) => s > newStart && s < newEnd),
+    ];
+    let peakSeated = 0;
+    for (const pt of points) {
+      let seated = 0;
+      for (const g of segs) if (g.s <= pt && g.e > pt) seated += g.p;
+      if (seated > peakSeated) peakSeated = seated;
+    }
+    if (peakSeated + input.party_size > MAX_CONCURRENT_SEATED) {
+      return jsonResponse({ error: FULL_MESSAGE, full: true }, { status: 409 });
     }
   }
-  const dayTotalWithThis = confirmedCoversToday + input.party_size;
-  const overCapacity = dayTotalWithThis > DAILY_CAPACITY;
-  const bookingStatus = overCapacity ? "pending" : "confirmed";
 
+  // ---------------------------------------------------------
+  // Strict no-show deposit (founder rule, 10 Dec 2026): we do NOT
+  // confirm a table until the customer has saved a £10/head card. Create
+  // the row as a provisional HOLD (status='pending', hold_status=
+  // 'link_sent') that counts toward the cap for HOLD_TTL_MIN minutes
+  // while they save a card on /deposit; deposit-confirm flips it to
+  // 'confirmed'. No email goes out here — the confirmation + founder
+  // alert fire from deposit-confirm when the card is saved, so an
+  // abandoned hold never emails a "table's locked in".
+  // ---------------------------------------------------------
+  const holdExpires = new Date(nowMs + HOLD_TTL_MIN * 60_000).toISOString();
   const { data: r, error: insertErr } = await db
     .from("bar_reservations")
     .insert({
@@ -457,7 +586,9 @@ Deno.serve(async (req) => {
       notes: input.notes,
       heard_from: input.heard_from,
       marketing_opt_in: input.marketing_opt_in,
-      status: bookingStatus,
+      status: "pending",
+      hold_status: "link_sent",
+      deposit_hold_expires_at: holdExpires,
     })
     .select("id")
     .single();
@@ -472,44 +603,9 @@ Deno.serve(async (req) => {
     );
   }
 
-  // Founder alert — every web reservation emails elliot@nodice.bar
-  // (2026-08-26 request). Fire-and-forget: an alert hiccup must never
-  // fail the customer's booking.
-  fetch(`${SUPABASE_URL}/functions/v1/notify-big-booking`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-    },
-    body: JSON.stringify({ reservation_id: r.id }),
-  }).catch((e) => {
-    console.error(`Booking alert failed for reservation ${r.id}:`, e);
+  return jsonResponse({
+    reservation_id: r.id,
+    status: "hold",
+    deposit_required: true,
   });
-
-  // Email the customer either way — but with clearly different copy:
-  //   confirmed    → the normal "your table's locked in" confirmation.
-  //   pending      → a warm "gone to our office, we'll be in touch to
-  //                  confirm" message (NOT a guaranteed table). The
-  //                  office_review flag switches send-pool-confirmation
-  //                  over to that variant. When staff later confirm the
-  //                  hold from /admin, the standard confirmation goes out.
-  // Never email the info@ walk-in placeholder.
-  if (input.email && input.email.trim().toLowerCase() !== "info@nodice.bar") {
-    fetch(`${SUPABASE_URL}/functions/v1/send-pool-confirmation`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-      body: JSON.stringify({
-        reservation_id: r.id,
-        include_notes: false,
-        office_review: bookingStatus === "pending",
-      }),
-    }).catch((e) => {
-      console.error(`Customer email failed for ${r.id}:`, e);
-    });
-  }
-
-  return jsonResponse({ reservation_id: r.id, status: bookingStatus });
 });
