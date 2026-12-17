@@ -27,12 +27,13 @@ export function ballLabel(n: number | null | undefined): string {
 // a prize as WON even if the team-hub caller writes a slightly different
 // spelling (e.g. "four_corners", "full house", "line").
 // -------------------------------------------------------------
+// Full House was retired as a prize (founder, 17 Dec 2026) — the caller no
+// longer sends `fullhouse` in the won[] array. The four live prizes:
 export const PRIZES: { key: string; label: string }[] = [
-  { key: "across", label: "Across" },
-  { key: "down", label: "Down" },
+  { key: "across", label: "Horizontal" },
+  { key: "down", label: "Vertical" },
   { key: "diagonal", label: "Diagonal" },
-  { key: "4corners", label: "4 Corners" },
-  { key: "fullhouse", label: "Full House" },
+  { key: "4corners", label: "Four Corners" },
 ];
 
 const PRIZE_ALIASES: Record<string, string[]> = {

@@ -14,11 +14,11 @@ import { loadBingoPot, fmtPounds, type BingoPot } from "@/lib/bingo/pot";
 // step with the caller's digital dice machine).
 //
 // What it shows, all from that one row:
-//   • a synced DICE ROLL — when the caller starts a draw (columns
-//     `draw_target` int + `draw_started_at` timestamptz), a full-screen
-//     overlay rolls two glowing pink 3D line-art dice for 5s, then reveals the
-//     ball. A 1:1 replica of the caller's digital dice machine so the projector
-//     and the caller screen look identical.
+//   • a synced DICE SPIN — when the caller starts a draw (columns
+//     `draw_target` int + `draw_started_at` timestamptz), ONLY the current-
+//     number spot spins a glowing pink 3D line-art die for 3s, then reveals the
+//     ball. The board, prizes and counts stay on screen the whole time — the
+//     draw never covers them (founder, 17 Dec 2026).
 //   • the last ball (huge) + the full B-I-N-G-O 1-75 board, called numbers
 //     glowing pink on black, uncalled dimmed  (columns `called`, `last_number`)
 //   • a "remaining prizes" panel  (column `won` text[])
@@ -37,9 +37,10 @@ const PINK = "#e878f0";
 const GLOW_TEXT = `0 0 10px rgba(232,120,240,.95), 0 0 30px rgba(232,120,240,.55)`;
 const GLOW_RING = `0 0 14px rgba(232,120,240,.65), inset 0 0 10px rgba(232,120,240,.35)`;
 
-// Draw timing — must match the caller exactly: a roll lasts 5000ms; reveal
-// (letter + number) flips at DRAW_MS - 700 (4300ms in); overlay clears at 5000ms.
-const DRAW_MS = 5000;
+// Draw timing — mirrors the caller's commit length. A roll lasts 3000ms (was
+// 5000 — founder "too long", 17 Dec 2026); the number reveals at DRAW_MS - 700
+// (2300ms in) and the spin lands when the committed ball arrives at 3000ms.
+const DRAW_MS = 3000;
 const REVEAL_AT = DRAW_MS - 700;
 
 const RULES_LINE = "Earn a free ticket for every £7 you spend at the bar";
@@ -62,13 +63,14 @@ const FACES = [
 ];
 
 // One 3D line-art die. `anim` names the keyframes; negative `delay` keeps a
-// late-joining projector in phase with the caller's draw.
-function Die({ anim, delay }: { anim: string; delay: number }) {
+// late-joining projector in phase with the caller's draw. `size` is any CSS
+// length so the die can fit the current-number spot it spins inside.
+function Die({ anim, delay, size = "clamp(120px, 15vw, 240px)" }: { anim: string; delay: number; size?: string }) {
   return (
     <div
       style={
         {
-          "--s": "clamp(120px, 15vw, 240px)",
+          "--s": size,
           width: "var(--s)",
           height: "var(--s)",
           position: "relative",
@@ -338,92 +340,10 @@ export default function BingoLivePage() {
     </div>
   );
 
-  // Full-screen dice-roll overlay — 1:1 with the caller's digital dice machine.
-  const DiceOverlay = () => {
-    if (!rolling) return null;
-    const anim = (name: string) =>
-      `${name} ${DRAW_MS}ms cubic-bezier(.16,.6,.22,1) both`;
-    return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 2147482000,
-          background:
-            "radial-gradient(circle at 50% 42%, rgba(40,10,44,0.96), rgba(8,6,10,0.98))",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: "clamp(24px, 6vh, 64px)",
-          perspective: "900px",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: "clamp(28px, 9vw, 90px)",
-            transformStyle: "preserve-3d",
-          }}
-        >
-          <Die anim={anim("ndDieA")} delay={rollDelay} />
-          <Die anim={anim("ndDieB")} delay={rollDelay} />
-        </div>
-        <div
-          style={{
-            minHeight: "clamp(90px, 20vh, 200px)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            textAlign: "center",
-          }}
-        >
-          {!reveal ? (
-            <div
-              className="font-display"
-              style={{
-                fontSize: "clamp(20px, 4vw, 34px)",
-                letterSpacing: "0.35em",
-                color: PINK,
-                textShadow: `0 0 12px ${PINK}`,
-                animation: "ndDrawPulse 1s ease-in-out infinite",
-              }}
-            >
-              DRAWING…
-            </div>
-          ) : (
-            <div style={{ animation: "ndBallPop .55s cubic-bezier(.2,1.5,.35,1) both" }}>
-              {drawN != null && (
-                <div
-                  className="font-display"
-                  style={{
-                    fontSize: "clamp(28px, 6vw, 56px)",
-                    letterSpacing: "0.1em",
-                    color: PINK,
-                    textShadow: `0 0 14px ${PINK}`,
-                  }}
-                >
-                  {letterFor(drawN)}
-                </div>
-              )}
-              <div
-                className="font-display leading-none"
-                style={{
-                  fontSize: "clamp(96px, 26vw, 240px)",
-                  fontWeight: 900,
-                  color: "#fff",
-                  textShadow: `0 0 10px #fff, 0 0 30px ${PINK}, 0 0 60px ${PINK}`,
-                }}
-              >
-                {drawN ?? "–"}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
+  // The current-number spot's contents: the tumbling die mid-draw, else the
+  // number. Everything else on the screen (board, prizes, counts) stays put —
+  // the draw never covers them (founder, 17 Dec 2026).
+  const spotNum = rolling ? (reveal ? drawN : null) : last;
 
   // ---- between-rounds takeover ------------------------------------------
 
@@ -431,7 +351,6 @@ export default function BingoLivePage() {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center bg-black px-6 py-10 text-cream">
         <DiceKeyframes />
-        <DiceOverlay />
         <div className="mx-auto w-full max-w-5xl text-center">
           <div
             className="font-display uppercase leading-none tracking-wider"
@@ -474,7 +393,6 @@ export default function BingoLivePage() {
   return (
     <main className="min-h-screen bg-black px-4 py-6 text-cream sm:px-8 sm:py-8">
       <DiceKeyframes />
-      <DiceOverlay />
       <div className="mx-auto max-w-[1600px]">
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -509,7 +427,7 @@ export default function BingoLivePage() {
           <div>
             <div className="flex flex-col items-center justify-center">
               <div className="text-[0.65rem] font-bold uppercase tracking-[0.35em] text-cream/55 sm:text-xs">
-                Last called
+                {rolling && !reveal ? "Drawing…" : "Last called"}
               </div>
               <div
                 className="mt-3 flex items-center justify-center rounded-full font-display leading-none transition-all duration-300"
@@ -525,17 +443,36 @@ export default function BingoLivePage() {
                     ? `0 0 60px rgba(232,120,240,.9)`
                     : `0 0 26px rgba(232,120,240,.55), inset 0 0 20px rgba(232,120,240,.3)`,
                   transform: flash ? "scale(1.05)" : "scale(1)",
+                  perspective: "900px",
                 }}
               >
-                {last != null ? last : "–"}
+                {rolling && !reveal ? (
+                  // Only this spot spins — a single glowing die tumbling in place.
+                  <Die
+                    size="min(22vw, 140px)"
+                    anim={`ndDieA ${DRAW_MS}ms cubic-bezier(.16,.6,.22,1) both`}
+                    delay={rollDelay}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      animation:
+                        rolling && reveal
+                          ? "ndBallPop .45s cubic-bezier(.2,1.5,.35,1) both"
+                          : undefined,
+                    }}
+                  >
+                    {spotNum != null ? spotNum : "–"}
+                  </span>
+                )}
               </div>
 
-              {last != null && (
+              {spotNum != null && (
                 <div
                   className="mt-3 font-display uppercase tracking-[0.3em]"
                   style={{ color: PINK, fontSize: "clamp(1rem, 2vw, 1.8rem)", textShadow: GLOW_TEXT }}
                 >
-                  {letterFor(last)}
+                  {letterFor(spotNum)}
                 </div>
               )}
 
