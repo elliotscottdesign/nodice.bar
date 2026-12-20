@@ -262,6 +262,16 @@ function tagsOf(e: DbEvent): TagKey[] {
   return [main, ...extrasOf(e.tags, main)];
 }
 
+// POOL events must always appear on the /pool schedule (founder, 20 Dec 2026).
+// Tagging an event POOL — by its category OR as an "also list under" extra — is
+// all it should take; the separate `show_on_pool_schedule` flag is forced on at
+// save so a pool night can never be left off /pool by accident (what stranded
+// CUE SINGLES FINAL on 20 Dec). To hide a pool night, close its registration or
+// drop the POOL tag — not this flag.
+function poolTagged(category: EventCategory, extras: readonly TagKey[]): boolean {
+  return tagForCategory(category) === "POOL" || extras.includes("POOL");
+}
+
 // The tag control: one MAIN tag (how it looks) plus "also list under" for the
 // rest. Changing the main tag keeps the old one as an extra — that is exactly
 // the case that bit us, a doubles comp turned into a special that should still
@@ -788,7 +798,7 @@ export default function EventsAdminClient() {
             i === 0 && recurrenceType === "monthly_nth_weekday"
               ? recurrenceWeekday
               : null,
-          show_on_pool_schedule: showOnPool,
+          show_on_pool_schedule: showOnPool || poolTagged(category, extraTags),
           show_on_events_calendar: showOnCalendar,
           show_description: showDescription,
           show_on_bar_page: showOnBar,
@@ -859,7 +869,8 @@ export default function EventsAdminClient() {
         recurrence_parent_id: null,
         recurrence_nth: null,
         recurrence_weekday: null,
-        show_on_pool_schedule: event.show_on_pool_schedule,
+        show_on_pool_schedule:
+          event.show_on_pool_schedule || tagsOf(event).includes("POOL"),
         show_on_events_calendar: event.show_on_events_calendar,
         show_description: event.show_description ?? true,
         show_on_bar_page: event.show_on_bar_page,
@@ -2057,7 +2068,7 @@ function EditEventModal({
         start_time: startTime || null,
         end_time: endTime || null,
         show_on_events_calendar: showOnCalendar,
-        show_on_pool_schedule: showOnPool,
+        show_on_pool_schedule: showOnPool || poolTagged(category, extraTags),
         show_on_bar_page: showOnBar,
         registration_open: registrationOpen,
         blocks_table_bookings: blocksTableBookings,
@@ -2145,7 +2156,7 @@ function EditEventModal({
             recurrence_parent_id: event.id,
             recurrence_nth: null,
             recurrence_weekday: null,
-            show_on_pool_schedule: showOnPool,
+            show_on_pool_schedule: showOnPool || poolTagged(category, extraTags),
             show_on_events_calendar: showOnCalendar,
           show_description: showDescription,
             show_on_bar_page: showOnBar,
