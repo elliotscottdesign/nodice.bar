@@ -427,9 +427,54 @@ Deno.serve(async (req) => {
       { status: 500 },
     );
   }
+
+  // Event pauses — a POOL event flagged blocks_pool_bookings closes the
+  // tables online for its window. Treat each as a synthetic FULL-capacity
+  // pool booking so the overlap guard below rejects any slot that lands
+  // in the window. Mirrors the injection in pool-availability so what the
+  // grid greys out is exactly what checkout refuses. Window = pool_block
+  // _start/end, falling back to the listed hours, then 4h from the start.
+  const { data: pauseRows } = await db
+    .from("events")
+    .select("start_time, end_time, pool_block_start, pool_block_end")
+    .eq("blocks_pool_bookings", true)
+    .eq("event_date", input.reservation_date);
+  const blockRows: Array<{
+    start_time: string;
+    duration_minutes: number;
+    resource_count: number;
+  }> = [];
+  for (const e of pauseRows ?? []) {
+    const ev = e as {
+      start_time?: string | null;
+      end_time?: string | null;
+      pool_block_start?: string | null;
+      pool_block_end?: string | null;
+    };
+    const rawStart = ev.pool_block_start || ev.start_time;
+    if (!rawStart) continue;
+    const hhmm = String(rawStart).slice(0, 5);
+    const [bsh, bsm] = hhmm.split(":").map((s) => parseInt(s, 10));
+    if (Number.isNaN(bsh)) continue;
+    const bStart = bsh * 60 + (bsm || 0);
+    const rawEnd = ev.pool_block_end || ev.end_time;
+    let bEnd = bStart + 240;
+    if (rawEnd) {
+      const [beh, bem] = String(rawEnd).slice(0, 5).split(":").map((s) => parseInt(s, 10));
+      if (!Number.isNaN(beh)) bEnd = beh * 60 + (bem || 0);
+    }
+    if (bEnd - bStart <= 0) continue;
+    blockRows.push({
+      start_time: hhmm,
+      duration_minutes: bEnd - bStart,
+      resource_count: poolTableCount,
+    });
+  }
+  const capacityRows = [...(sameDayRows ?? []), ...blockRows];
+
   for (let m = newStartMin; m < newEndMin; m++) {
     let concurrent = 0;
-    for (const r of sameDayRows ?? []) {
+    for (const r of capacityRows) {
       const [rh, rm] = String(r.start_time).split(":").map((s) => parseInt(s, 10));
       const rStart = rh * 60 + (rm || 0);
       const rEnd = rStart + (r.duration_minutes ?? 0);

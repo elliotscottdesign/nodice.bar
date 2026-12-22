@@ -94,6 +94,20 @@ export type DbEvent = {
    *  event_date. The booking calendar greys out the day and surfaces
    *  a message linking to the right booking flow. */
   blocks_table_bookings: boolean;
+  /** True = online pool-table bookings (/book/pool) are PAUSED for
+   *  event_date across the window below, because the tables are in
+   *  use for the event (e.g. a cue queue night using both tables).
+   *  Mirrors blocks_table_bookings for the pool flow. NULL/absent =
+   *  never decided → the admin toggle defaults ON for POOL events, and
+   *  the booking page is NOT blocked until a value is saved. (2026-12-22) */
+  blocks_pool_bookings?: boolean | null;
+  /** Manual pause-window start (HH:MM[:SS]). Pre-filled from start_time
+   *  when the pause is first ticked, but editable so the block can
+   *  differ from the listed hours (late starts / early finishes). */
+  pool_block_start?: string | null;
+  /** Manual pause-window end (HH:MM[:SS]). Pre-filled from end_time.
+   *  When absent the booking functions block 4h from the start. */
+  pool_block_end?: string | null;
   // ── Deal / special poster data (added 2026-10-19) ──────────────────────────
   // The structured fields behind a deal/special poster, so it can be
   // cross-generated for the website, the drinks-zine cover and the team-hub
@@ -414,6 +428,9 @@ export const CASCADE_FIELDS = [
   "max_attendees",
   "registration_open",
   "blocks_table_bookings",
+  "blocks_pool_bookings",
+  "pool_block_start",
+  "pool_block_end",
   "ticket_price",
   "poster_footer",
   "poster_subcopy",

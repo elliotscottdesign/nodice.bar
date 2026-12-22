@@ -115,5 +115,44 @@ Deno.serve(async (req) => {
     resource_count: r.resource_count ?? 1,
   }));
 
+  // Event pauses — a POOL event flagged blocks_pool_bookings closes the
+  // tables online for its window (e.g. a cue queue night using both
+  // tables). Inject each as a synthetic FULL-capacity booking so the
+  // grid greys out exactly those minutes, with no change to the
+  // frontend's overlap maths. Window = pool_block_start/end, falling
+  // back to the listed hours, then 4h from the start when no end is set.
+  const { data: pauseEvents } = await db
+    .from("events")
+    .select("start_time, end_time, pool_block_start, pool_block_end")
+    .eq("blocks_pool_bookings", true)
+    .eq("event_date", date);
+  for (const e of pauseEvents ?? []) {
+    const ev = e as {
+      start_time?: string | null;
+      end_time?: string | null;
+      pool_block_start?: string | null;
+      pool_block_end?: string | null;
+    };
+    const rawStart = ev.pool_block_start || ev.start_time;
+    if (!rawStart) continue;
+    const hhmm = String(rawStart).slice(0, 5);
+    const [sh, sm] = hhmm.split(":").map((s) => parseInt(s, 10));
+    if (Number.isNaN(sh)) continue;
+    const startMin = sh * 60 + (sm || 0);
+    const rawEnd = ev.pool_block_end || ev.end_time;
+    let endMin = startMin + 240;
+    if (rawEnd) {
+      const [eh, em] = String(rawEnd).slice(0, 5).split(":").map((s) => parseInt(s, 10));
+      if (!Number.isNaN(eh)) endMin = eh * 60 + (em || 0);
+    }
+    const dur = endMin - startMin;
+    if (dur <= 0) continue;
+    bookings.push({
+      start_time: hhmm,
+      duration_minutes: dur,
+      resource_count: capacity,
+    });
+  }
+
   return jsonResponse({ capacity, bookings });
 });

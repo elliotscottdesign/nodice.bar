@@ -517,6 +517,31 @@ export default function EventsAdminClient() {
   // for the event's date. Auto-defaults to true when the category
   // implies it (a food residency needs the dining tables); admin can toggle.
   const [blocksTableBookings, setBlocksTableBookings] = useState(false);
+  // "Pause /book/pool" — closes online pool-table bookings for the
+  // event's date, across a manual window, because the tables are used
+  // for the event (cue queue night = both tables). Shown only for POOL
+  // events and auto-ticked when the event becomes POOL (founder, 22 Dec
+  // 2026). The window pre-fills from the event hours but is editable so
+  // it can cover late starts / early finishes.
+  const [blocksPool, setBlocksPool] = useState(false);
+  const [poolBlockStart, setPoolBlockStart] = useState<string>("");
+  const [poolBlockEnd, setPoolBlockEnd] = useState<string>("");
+  // Auto-tick the pool pause (and pre-fill its window from the event
+  // hours) the moment the event becomes POOL-tagged; untick it if the
+  // tag is removed. The window is only pre-filled on the transition, so
+  // a hand-edited window survives later start/end-time tweaks.
+  const createPoolTag = poolTagged(category, extraTags);
+  const prevCreatePoolTag = useRef(false);
+  useEffect(() => {
+    if (createPoolTag && !prevCreatePoolTag.current) {
+      setBlocksPool(true);
+      setPoolBlockStart((s) => s || startTime || "");
+      setPoolBlockEnd((e) => e || endTime || "");
+    } else if (!createPoolTag) {
+      setBlocksPool(false);
+    }
+    prevCreatePoolTag.current = createPoolTag;
+  }, [createPoolTag, startTime, endTime]);
   const [requiresTicket, setRequiresTicket] = useState(true);
   // Public face: 'popup' (the compact /event?o= share card) or 'page' (the
   // full long-form layout). Deals are always a pop-up.
@@ -568,6 +593,10 @@ export default function EventsAdminClient() {
     setShowDescription(true);
     setShowOnBar(false);
     setBlocksTableBookings(false);
+    setBlocksPool(false);
+    setPoolBlockStart("");
+    setPoolBlockEnd("");
+    prevCreatePoolTag.current = false;
     setRequiresTicket(true);
     setPageStyle("popup");
     setMaxAttendees("");
@@ -808,6 +837,11 @@ export default function EventsAdminClient() {
           max_attendees: maxAttendees ? parseInt(maxAttendees, 10) : null,
           registration_open: true,
           blocks_table_bookings: blocksTableBookings,
+          blocks_pool_bookings: poolTagged(category, extraTags)
+            ? blocksPool
+            : false,
+          pool_block_start: blocksPool ? poolBlockStart || null : null,
+          pool_block_end: blocksPool ? poolBlockEnd || null : null,
         });
         if (i === 0) parentId = created.id;
 
@@ -880,6 +914,9 @@ export default function EventsAdminClient() {
         max_attendees: event.max_attendees,
         registration_open: true,
         blocks_table_bookings: event.blocks_table_bookings,
+        blocks_pool_bookings: event.blocks_pool_bookings ?? null,
+        pool_block_start: event.pool_block_start ?? null,
+        pool_block_end: event.pool_block_end ?? null,
       });
       // Copy any ticket types onto the new event.
       const srcTickets = ticketsByEvent.get(event.id) ?? [];
@@ -1242,6 +1279,13 @@ export default function EventsAdminClient() {
                   onChange={setBlocksTableBookings}
                   label="Closes /book/table reservations for this date"
                 />
+                {createPoolTag && (
+                  <Checkbox
+                    checked={blocksPool}
+                    onChange={setBlocksPool}
+                    label="Pause online pool-table bookings during this event"
+                  />
+                )}
               </div>
               {blocksTableBookings && (
                 <Hint>
@@ -1251,6 +1295,34 @@ export default function EventsAdminClient() {
                     page instead.
                   </p>
                 </Hint>
+              )}
+              {createPoolTag && blocksPool && (
+                <div className="mt-3 rounded-lg border border-gold/25 bg-gold/5 p-3">
+                  <p className="mb-2 text-xs text-cream/60">
+                    Online pool-table bookings (/book/pool) are blocked for
+                    this date between these times — both tables are reserved
+                    for the event. Widen or trim it for a late start or an
+                    early finish; it defaults to the event hours.
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Pause pool from">
+                      <input
+                        type="time"
+                        value={poolBlockStart}
+                        onChange={(e) => setPoolBlockStart(e.target.value)}
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Pause pool until">
+                      <input
+                        type="time"
+                        value={poolBlockEnd}
+                        onChange={(e) => setPoolBlockEnd(e.target.value)}
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
+                </div>
               )}
             </Field>
           </Section>
@@ -1857,6 +1929,21 @@ function EditEventModal({
   const [blocksTableBookings, setBlocksTableBookings] = useState(
     event.blocks_table_bookings ?? false,
   );
+  // Pool pause: default ON for a POOL event that's never had the flag
+  // set (null) — the feature is new, so a pool night should pause pool
+  // bookings unless the founder deliberately turns it off. A stored
+  // true/false is respected. Window pre-fills from the saved block or
+  // the event hours.
+  const [blocksPool, setBlocksPool] = useState<boolean>(
+    event.blocks_pool_bookings ??
+      poolTagged(event.category, extrasOf(event.tags, tagForCategory(event.category))),
+  );
+  const [poolBlockStart, setPoolBlockStart] = useState<string>(
+    (event.pool_block_start ?? event.start_time ?? "").slice(0, 5),
+  );
+  const [poolBlockEnd, setPoolBlockEnd] = useState<string>(
+    (event.pool_block_end ?? event.end_time ?? "").slice(0, 5),
+  );
   // Poster artwork — same MediaPicker as the create form. Editing an
   // existing event previously had no way to attach or change the
   // poster; founder rule 2026-07-02 requires it.
@@ -2072,6 +2159,11 @@ function EditEventModal({
         show_on_bar_page: showOnBar,
         registration_open: registrationOpen,
         blocks_table_bookings: blocksTableBookings,
+        blocks_pool_bookings: poolTagged(category, extraTags)
+          ? blocksPool
+          : false,
+        pool_block_start: blocksPool ? poolBlockStart || null : null,
+        pool_block_end: blocksPool ? poolBlockEnd || null : null,
         page_style: isDealEvent(category, subcategory) ? "popup" : pageStyle,
         poster_url: nextPosterUrl || null,
         // Persist the print-ready flyer render + its structured fields on
@@ -2165,6 +2257,11 @@ function EditEventModal({
             max_attendees: event.max_attendees,
             registration_open: true,
             blocks_table_bookings: blocksTableBookings,
+            blocks_pool_bookings: poolTagged(category, extraTags)
+              ? blocksPool
+              : false,
+            pool_block_start: blocksPool ? poolBlockStart || null : null,
+            pool_block_end: blocksPool ? poolBlockEnd || null : null,
           });
           // Copy the ticket rows onto each child so bookings still
           // flow. Deleted/new rows on the parent are handled by the
@@ -2722,12 +2819,47 @@ function EditEventModal({
               checked={blocksTableBookings}
               onChange={setBlocksTableBookings}
             />
+            {poolTagged(category, extraTags) && (
+              <ModalCheck
+                label="Pause online pool bookings during this event"
+                checked={blocksPool}
+                onChange={setBlocksPool}
+              />
+            )}
             <ModalCheck
               label="Registration open"
               checked={registrationOpen}
               onChange={setRegistrationOpen}
             />
           </div>
+          {poolTagged(category, extraTags) && blocksPool && (
+            <div className="mt-3 rounded-lg border border-gold/25 bg-gold/5 p-3">
+              <p className="mb-2 text-xs text-cream/60">
+                Online pool-table bookings (/book/pool) are blocked for this
+                date between these times — both tables are reserved for the
+                event. Widen or trim it for a late start or early finish; it
+                defaults to the event hours.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <ModalField label="Pause pool from">
+                  <input
+                    type="time"
+                    value={poolBlockStart}
+                    onChange={(ev) => setPoolBlockStart(ev.target.value)}
+                    className={modalInputCls}
+                  />
+                </ModalField>
+                <ModalField label="Pause pool until">
+                  <input
+                    type="time"
+                    value={poolBlockEnd}
+                    onChange={(ev) => setPoolBlockEnd(ev.target.value)}
+                    className={modalInputCls}
+                  />
+                </ModalField>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ---- Public page style ---- */}
