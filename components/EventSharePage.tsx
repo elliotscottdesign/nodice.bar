@@ -28,6 +28,24 @@ import {
 import { eventSlug, shortPathFor } from "@/lib/eventSlug";
 import { DJ_PUBLIC } from "@/lib/publicLabels";
 
+// Today's date in the venue's own timezone, as YYYY-MM-DD — so a night does
+// not read as "past" an hour early or late when the browser sits in another
+// zone. Same shape as the one the no-shows admin uses.
+function londonTodayIso(): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/London",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(new Date())
+      .map((p) => [p.type, p.value]),
+  ) as Record<string, string>;
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+
 function formatDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00`);
   return d.toLocaleDateString("en-GB", {
@@ -160,6 +178,14 @@ export default function EventSharePage({
 
   const soldOut =
     ev.max_attendees != null && ev.paidCount >= ev.max_attendees;
+
+  // ── The date has been and gone (founder, 22 Dec 2026) ─────────────────────
+  // A link to a finished night was still offering tickets — "check back soon"
+  // on a night that already happened. A date BEFORE today in London is past;
+  // today itself is not, because tonight has not been played yet. Repeating
+  // events resolve to their next date before we get here, so this only ever
+  // catches a genuinely finished one.
+  const isPast = ev.event_date < londonTodayIso();
   const canBookOnSite =
     !ev.external_link &&
     ev.requires_ticket &&
@@ -184,7 +210,19 @@ export default function EventSharePage({
 
   // Shared ticket / CTA block — identical rule in both layouts: an external
   // organiser link wins, else an on-site purchase, else sold-out / info.
-  const ctaBlock = ev.external_link ? (
+  const ctaBlock = isPast ? (
+    <div className="rounded-2xl border border-cream/15 bg-ink/40 px-6 py-10 text-center">
+      <p className="text-sm text-cream/70">
+        This event has now happened, please choose an upcoming date.
+      </p>
+      <a
+        href="/events"
+        className="mt-6 inline-block rounded-full border border-plonkPink/50 px-8 py-3 text-xs font-bold uppercase tracking-widest text-plonkPink transition hover:bg-plonkPink/10"
+      >
+        What&apos;s on &rarr;
+      </a>
+    </div>
+  ) : ev.external_link ? (
     <a
       href={ev.external_link}
       target={/^https?:\/\//.test(ev.external_link) ? "_blank" : undefined}
