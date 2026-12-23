@@ -35,6 +35,7 @@ import {
   EVENT_PALETTE,
   canvasToBlob,
   coverRect,
+  downloadCanvas,
   edgeExtendFrame,
   ensureFont,
   fontReady,
@@ -853,6 +854,32 @@ export default function EventPosterStudio({
     }
   }
 
+  // Save the poster straight to the founder's computer, without touching the
+  // event — downloads the colour poster exactly as it's being built here, so a
+  // poster can be grabbed while editing without first saving it onto the event
+  // and scrolling to the downloads panel (founder, 23 Dec 2026). The full set
+  // of export sizes still lives below in PosterDownloads, on the saved poster.
+  async function savePosterFile() {
+    if (!canRender) return;
+    setBusy("download");
+    setErr("");
+    setDone("");
+    try {
+      const ok = await ensureFont();
+      if (!ok)
+        throw new Error(
+          "The poster typeface didn't load, so the download would come out in the wrong font. Reload the page and try again.",
+        );
+      const cv = await render(saveSize, "colour");
+      await downloadCanvas(cv, posterName(name, date, "poster"));
+      setDone("Poster saved — it's in your Downloads folder.");
+    } catch (e) {
+      setErr(describe(e, "Couldn't save the poster."));
+    } finally {
+      setBusy("");
+    }
+  }
+
   const disabled = !canRender || !!busy || fontOk === false;
 
   // True when the active colour is one of the quick-pick swatches. When it isn't,
@@ -1643,14 +1670,26 @@ export default function EventPosterStudio({
                     </p>
                   </Hint>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={saveToEvent}
-                    className="w-full rounded-full bg-plonkTeal px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
-                  >
-                    {busy === "save" ? "Saving…" : `✓ ${saveLabel}`}
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={saveToEvent}
+                      className="w-full rounded-full bg-plonkTeal px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      {busy === "save" ? "Saving…" : `✓ ${saveLabel}`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={savePosterFile}
+                      className="w-full rounded-full border border-cream/25 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-cream/90 transition hover:bg-cream/5 disabled:opacity-40"
+                    >
+                      {busy === "download"
+                        ? "Saving…"
+                        : "⬇ Save poster to your computer"}
+                    </button>
+                  </div>
                 )}
                 {saveHint && (
                   <Hint>
@@ -1661,12 +1700,13 @@ export default function EventPosterStudio({
                 )}
               </>
             )}
-            {/* Downloads deliberately do NOT live here. The maker's one job is
-                to save the poster onto the event; the download buttons sit in
-                the event form (PosterDownloads) so they work on the poster
-                that's already there, with nothing to rebuild first.
-                Founder, 26 Oct: "all download option must live outside of
-                poster maker - poster maker only has option to save to event". */}
+            {/* The maker now also has a single "Save poster to your computer"
+                button (next to Save onto this event) that downloads the colour
+                poster as it's being built, so a poster can be grabbed mid-edit
+                (founder, 23 Dec 2026). The FULL set of export sizes — story, the
+                prints — still lives in the event form (PosterDownloads), working
+                on the saved poster, per the founder's 26 Oct rule that the sized
+                exports stay outside the maker. */}
           </div>
         </div>
       </div>
