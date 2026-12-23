@@ -186,6 +186,70 @@ export default function PosterDownloads({
     }
   }
 
+  // Fallback for posters with no saved recipe (older or hand-uploaded artwork,
+  // e.g. anything from before the maker remembered how it was built): we can't
+  // re-lay-it-out, so we transform the finished poster image on a canvas. Post
+  // is the file as-is; story pads it onto 9:16; the colour print upscales it to
+  // A3 width; the inverted print greyscale-inverts it so a black-background
+  // poster prints as near-black ink on white/coloured paper.
+  async function fromFlat(
+    kind: "post" | "story" | "print" | "inverted",
+    tag: string,
+  ) {
+    if (!posterUrl) return;
+    setBusy(tag);
+    setErr("");
+    setDone("");
+    try {
+      if (kind === "post") {
+        await downloadExisting(posterUrl, posterName(name, date, "IG-post"));
+        setDone("Downloaded — it's in your Downloads folder.");
+        return;
+      }
+      const img = await loadImage(posterUrl);
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) throw new Error("Couldn't read that poster image.");
+      const cv = document.createElement("canvas");
+      let ctx: CanvasRenderingContext2D | null = null;
+      if (kind === "story") {
+        cv.width = 1080;
+        cv.height = 1920;
+        ctx = cv.getContext("2d");
+        if (!ctx) throw new Error("Canvas unavailable.");
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, 1080, 1920);
+        const w = 1080;
+        const h = (w * ih) / iw;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, (1920 - h) / 2, w, h);
+      } else {
+        // print: upscale to A3 width (3508px @ 300dpi), keeping the poster's
+        // own aspect so it stays the full artwork at print resolution.
+        const w = 3508;
+        const h = Math.round((w * ih) / iw);
+        cv.width = w;
+        cv.height = h;
+        ctx = cv.getContext("2d");
+        if (!ctx) throw new Error("Canvas unavailable.");
+        ctx.imageSmoothingQuality = "high";
+        if (kind === "inverted") {
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.filter = "grayscale(1) invert(1)";
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        ctx.filter = "none";
+      }
+      await downloadCanvas(cv, posterName(name, date, tag));
+      setDone("Downloaded — it's in your Downloads folder.");
+    } catch (e) {
+      setErr(describe(e, "Couldn't make that download."));
+    } finally {
+      setBusy("");
+    }
+  }
+
   if (!posterUrl && !canRemake) {
     return (
       <p className="text-[11px] leading-relaxed text-cream/45">
@@ -195,7 +259,9 @@ export default function PosterDownloads({
     );
   }
 
-  const remakeDisabled = !ready || !!busy;
+  // The four core exports work on every poster: a recipe re-renders each size
+  // properly; without one we transform the finished poster image on a canvas.
+  const coreDisabled = !!busy || (canRemake && !ready);
 
   return (
     <div className="space-y-2">
@@ -215,74 +281,75 @@ export default function PosterDownloads({
           <p className="text-[11px] leading-relaxed text-cream/50">
             {canRemake
               ? "These are made from the poster that's on this event — you don't have to build it again."
-              : "This event's artwork was made before the maker started remembering how, so only the file itself can be downloaded. Save it once in the poster maker to get the other sizes."}
+              : "Made from the finished poster image. Post, story and the colour print come out clean; for the sharpest print and a cleaner inverted copy, re-save this poster in the maker once."}
           </p>
         </Hint>
       </div>
 
-      {canRemake ? (
-        <>
-          {isDeal && (
-            <button
-              type="button"
-              disabled={remakeDisabled}
-              onClick={() => remake("zine", "colour", "Deal-page")}
-              className={`${BTN} border border-plonkYellow/40 text-plonkYellow hover:bg-plonkYellow/10`}
-            >
-              {busy === "Deal-page" ? "Building…" : "⬇ Deal poster · page shape"}
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={remakeDisabled}
-            onClick={() => remake("ig", "colour", "IG-post")}
-            className={`${BTN} bg-plonkPink text-white hover:brightness-110`}
-          >
-            {busy === "IG-post" ? "Building…" : "⬇ Instagram post · 1080×1350"}
-          </button>
-          <button
-            type="button"
-            disabled={remakeDisabled}
-            onClick={() => remake("story", "colour", "IG-story")}
-            className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
-          >
-            {busy === "IG-story" ? "Building…" : "⬇ Instagram story · 1080×1920"}
-          </button>
-          <button
-            type="button"
-            disabled={remakeDisabled}
-            onClick={() => remake("a3", "colour", "A3-colour")}
-            className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
-          >
-            {busy === "A3-colour"
-              ? "Building…"
-              : "⬇ Print · full colour (A3, with QR)"}
-          </button>
-          <button
-            type="button"
-            disabled={remakeDisabled}
-            onClick={() => remake("a3", "negative", "A3-print")}
-            className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
-          >
-            {busy === "A3-print"
-              ? "Building…"
-              : "⬇ Print · black on paper (A3, inverted, with QR)"}
-          </button>
-          {!ready && (
-            <p className="text-[10px] text-cream/40">Loading the picture…</p>
-          )}
-        </>
-      ) : (
-        posterUrl && (
-          <button
-            type="button"
-            disabled={!!busy}
-            onClick={() => grab(posterUrl, "file", "poster")}
-            className={`${BTN} bg-plonkPink text-white hover:brightness-110`}
-          >
-            {busy === "file" ? "Downloading…" : "⬇ The poster on this event"}
-          </button>
-        )
+      {canRemake && isDeal && (
+        <button
+          type="button"
+          disabled={coreDisabled}
+          onClick={() => remake("zine", "colour", "Deal-page")}
+          className={`${BTN} border border-plonkYellow/40 text-plonkYellow hover:bg-plonkYellow/10`}
+        >
+          {busy === "Deal-page" ? "Building…" : "⬇ Deal poster · page shape"}
+        </button>
+      )}
+      <button
+        type="button"
+        disabled={coreDisabled}
+        onClick={() =>
+          canRemake
+            ? remake("ig", "colour", "IG-post")
+            : fromFlat("post", "IG-post")
+        }
+        className={`${BTN} bg-plonkPink text-white hover:brightness-110`}
+      >
+        {busy === "IG-post" ? "Building…" : "⬇ Instagram post · 1080×1350"}
+      </button>
+      <button
+        type="button"
+        disabled={coreDisabled}
+        onClick={() =>
+          canRemake
+            ? remake("story", "colour", "IG-story")
+            : fromFlat("story", "IG-story")
+        }
+        className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
+      >
+        {busy === "IG-story" ? "Building…" : "⬇ Instagram story · 1080×1920"}
+      </button>
+      <button
+        type="button"
+        disabled={coreDisabled}
+        onClick={() =>
+          canRemake
+            ? remake("a3", "colour", "A3-colour")
+            : fromFlat("print", "A3-colour")
+        }
+        className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
+      >
+        {busy === "A3-colour"
+          ? "Building…"
+          : `⬇ Print · full colour (A3${canRemake ? ", with QR" : ""})`}
+      </button>
+      <button
+        type="button"
+        disabled={coreDisabled}
+        onClick={() =>
+          canRemake
+            ? remake("a3", "negative", "A3-print")
+            : fromFlat("inverted", "A3-print")
+        }
+        className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
+      >
+        {busy === "A3-print"
+          ? "Building…"
+          : `⬇ Print · black on paper (A3, inverted${canRemake ? ", with QR" : ""})`}
+      </button>
+      {canRemake && !ready && (
+        <p className="text-[10px] text-cream/40">Loading the picture…</p>
       )}
 
       {flyerPosterUrl && (
