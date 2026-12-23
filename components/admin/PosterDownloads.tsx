@@ -190,12 +190,10 @@ export default function PosterDownloads({
   // e.g. anything from before the maker remembered how it was built): we can't
   // re-lay-it-out, so we transform the finished poster image on a canvas. Post
   // is the file as-is; story pads it onto 9:16; the colour print upscales it to
-  // A3 width; the inverted print greyscale-inverts it so a black-background
-  // poster prints as near-black ink on white/coloured paper.
-  async function fromFlat(
-    kind: "post" | "story" | "print" | "inverted",
-    tag: string,
-  ) {
+  // A3 width. There's deliberately no inverted-print here — inverting a flat
+  // baked image turns the photo into a negative; the proper black-on-paper
+  // print (lettering only) is offered when the poster has a recipe.
+  async function fromFlat(kind: "post" | "story" | "print", tag: string) {
     if (!posterUrl) return;
     setBusy(tag);
     setErr("");
@@ -225,7 +223,7 @@ export default function PosterDownloads({
         ctx.drawImage(img, 0, (1920 - h) / 2, w, h);
       } else {
         // print: upscale to A3 width (3508px @ 300dpi), keeping the poster's
-        // own aspect so it stays the full artwork at print resolution.
+        // own aspect so it stays the full artwork — in colour — at print res.
         const w = 3508;
         const h = Math.round((w * ih) / iw);
         cv.width = w;
@@ -233,13 +231,7 @@ export default function PosterDownloads({
         ctx = cv.getContext("2d");
         if (!ctx) throw new Error("Canvas unavailable.");
         ctx.imageSmoothingQuality = "high";
-        if (kind === "inverted") {
-          ctx.fillStyle = "#fff";
-          ctx.fillRect(0, 0, w, h);
-          ctx.filter = "grayscale(1) invert(1)";
-        }
         ctx.drawImage(img, 0, 0, w, h);
-        ctx.filter = "none";
       }
       await downloadCanvas(cv, posterName(name, date, tag));
       setDone("Downloaded — it's in your Downloads folder.");
@@ -281,7 +273,7 @@ export default function PosterDownloads({
           <p className="text-[11px] leading-relaxed text-cream/50">
             {canRemake
               ? "These are made from the poster that's on this event — you don't have to build it again."
-              : "Made from the finished poster image. Post, story and the colour print come out clean; for the sharpest print and a cleaner inverted copy, re-save this poster in the maker once."}
+              : "Made from the finished poster image: post, story and the full-colour print. The black-on-paper print (inverts the lettering but keeps the photo) needs the poster's layers — re-save it once in the maker to unlock that one too."}
           </p>
         </Hint>
       </div>
@@ -334,20 +326,22 @@ export default function PosterDownloads({
           ? "Building…"
           : `⬇ Print · full colour (A3${canRemake ? ", with QR" : ""})`}
       </button>
-      <button
-        type="button"
-        disabled={coreDisabled}
-        onClick={() =>
-          canRemake
-            ? remake("a3", "negative", "A3-print")
-            : fromFlat("inverted", "A3-print")
-        }
-        className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
-      >
-        {busy === "A3-print"
-          ? "Building…"
-          : `⬇ Print · black on paper (A3, inverted${canRemake ? ", with QR" : ""})`}
-      </button>
+      {/* The black-on-paper print inverts the LETTERING only and keeps the photo
+          normal — that needs the poster's separate layers (the recipe). A flat
+          baked image can't be split, so inverting it turns the photo into a
+          negative; we only offer this when there's a recipe to do it right. */}
+      {canRemake && (
+        <button
+          type="button"
+          disabled={coreDisabled}
+          onClick={() => remake("a3", "negative", "A3-print")}
+          className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
+        >
+          {busy === "A3-print"
+            ? "Building…"
+            : "⬇ Print · black on paper (A3, inverted, with QR)"}
+        </button>
+      )}
       {canRemake && !ready && (
         <p className="text-[10px] text-cream/40">Loading the picture…</p>
       )}
