@@ -123,15 +123,23 @@ Deno.serve(async (req) => {
   // back to the listed hours, then 4h from the start when no end is set.
   const { data: pauseEvents } = await db
     .from("events")
-    .select("start_time, end_time, pool_block_start, pool_block_end")
+    .select("start_time, end_time, pool_block_start, pool_block_end, pool_block_tables")
     .eq("blocks_pool_bookings", true)
     .eq("event_date", date);
+  // The venue has two pool tables; online booking offers `capacity` of them
+  // (the rest held back for walk-ins). An event reserves pool_block_tables of
+  // the two (null = both, the old behaviour). It only eats into ONLINE stock
+  // once it takes more than the walk-in reserve — so a 1-table night (Killer)
+  // leaves the online table bookable, a both-tables night closes it.
+  const TOTAL_POOL_TABLES = 2;
+  const walkInReserve = Math.max(0, TOTAL_POOL_TABLES - capacity);
   for (const e of pauseEvents ?? []) {
     const ev = e as {
       start_time?: string | null;
       end_time?: string | null;
       pool_block_start?: string | null;
       pool_block_end?: string | null;
+      pool_block_tables?: number | null;
     };
     const rawStart = ev.pool_block_start || ev.start_time;
     if (!rawStart) continue;
@@ -147,10 +155,13 @@ Deno.serve(async (req) => {
     }
     const dur = endMin - startMin;
     if (dur <= 0) continue;
+    const blockTables = ev.pool_block_tables == null ? TOTAL_POOL_TABLES : ev.pool_block_tables;
+    const blockedOnline = Math.max(0, Math.min(capacity, blockTables - walkInReserve));
+    if (blockedOnline <= 0) continue; // event lives on the walk-in table(s); online stays open
     bookings.push({
       start_time: hhmm,
       duration_minutes: dur,
-      resource_count: capacity,
+      resource_count: blockedOnline,
     });
   }
 

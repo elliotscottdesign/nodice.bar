@@ -526,6 +526,9 @@ export default function EventsAdminClient() {
   const [blocksPool, setBlocksPool] = useState(false);
   const [poolBlockStart, setPoolBlockStart] = useState<string>("");
   const [poolBlockEnd, setPoolBlockEnd] = useState<string>("");
+  // How many of the two pool tables this event takes — 2 closes online
+  // booking, 1 leaves the other bookable (founder, 23 Dec 2026).
+  const [poolBlockTables, setPoolBlockTables] = useState<number>(2);
   // Auto-tick the pool pause (and pre-fill its window from the event
   // hours) the moment the event becomes POOL-tagged; untick it if the
   // tag is removed. The window is only pre-filled on the transition, so
@@ -596,6 +599,7 @@ export default function EventsAdminClient() {
     setBlocksPool(false);
     setPoolBlockStart("");
     setPoolBlockEnd("");
+    setPoolBlockTables(2);
     prevCreatePoolTag.current = false;
     setRequiresTicket(true);
     setPageStyle("popup");
@@ -842,6 +846,7 @@ export default function EventsAdminClient() {
             : false,
           pool_block_start: blocksPool ? poolBlockStart || null : null,
           pool_block_end: blocksPool ? poolBlockEnd || null : null,
+          pool_block_tables: blocksPool ? poolBlockTables : null,
         });
         if (i === 0) parentId = created.id;
 
@@ -1298,12 +1303,44 @@ export default function EventsAdminClient() {
               )}
               {createPoolTag && blocksPool && (
                 <div className="mt-3 rounded-lg border border-gold/25 bg-gold/5 p-3">
-                  <p className="mb-2 text-xs text-cream/60">
+                  <p className="mb-3 text-xs text-cream/60">
                     Online pool-table bookings (/book/pool) are blocked for
-                    this date between these times — both tables are reserved
-                    for the event. Widen or trim it for a late start or an
-                    early finish; it defaults to the event hours.
+                    this date between these times.{" "}
+                    {poolBlockTables === 1
+                      ? "One table is reserved for the event; the other stays bookable online."
+                      : "Both tables are reserved for the event."}{" "}
+                    Widen or trim the times for a late start or an early
+                    finish; they default to the event hours.
                   </p>
+                  <div className="mb-3">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-cream/50">
+                      Tables this event uses
+                    </p>
+                    <div className="flex gap-2">
+                      {[
+                        { n: 1, label: "1 table", sub: "other stays bookable" },
+                        { n: 2, label: "Both tables", sub: "pool fully closed" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.n}
+                          type="button"
+                          onClick={() => setPoolBlockTables(opt.n)}
+                          className={`flex-1 rounded-lg border px-3 py-2 text-left transition ${
+                            poolBlockTables === opt.n
+                              ? "border-gold bg-gold/15 text-cream"
+                              : "border-cream/15 bg-black/20 text-cream/60 hover:border-cream/30"
+                          }`}
+                        >
+                          <span className="block text-xs font-bold">
+                            {opt.label}
+                          </span>
+                          <span className="block text-[10px] text-cream/50">
+                            {opt.sub}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Pause pool from">
                       <input
@@ -1944,6 +1981,11 @@ function EditEventModal({
   const [poolBlockEnd, setPoolBlockEnd] = useState<string>(
     (event.pool_block_end ?? event.end_time ?? "").slice(0, 5),
   );
+  // How many of the two pool tables this event takes — 2 (or unset) closes
+  // online booking, 1 leaves the other table bookable (founder, 23 Dec 2026).
+  const [poolBlockTables, setPoolBlockTables] = useState<number>(
+    event.pool_block_tables ?? 2,
+  );
   // Poster artwork — same MediaPicker as the create form. Editing an
   // existing event previously had no way to attach or change the
   // poster; founder rule 2026-07-02 requires it.
@@ -2164,6 +2206,7 @@ function EditEventModal({
           : false,
         pool_block_start: blocksPool ? poolBlockStart || null : null,
         pool_block_end: blocksPool ? poolBlockEnd || null : null,
+        pool_block_tables: blocksPool ? poolBlockTables : null,
         page_style: isDealEvent(category, subcategory) ? "popup" : pageStyle,
         poster_url: nextPosterUrl || null,
         // Persist the print-ready flyer render + its structured fields on
@@ -2262,6 +2305,7 @@ function EditEventModal({
               : false,
             pool_block_start: blocksPool ? poolBlockStart || null : null,
             pool_block_end: blocksPool ? poolBlockEnd || null : null,
+            pool_block_tables: blocksPool ? poolBlockTables : null,
           });
           // Copy the ticket rows onto each child so bookings still
           // flow. Deleted/new rows on the parent are handled by the
@@ -2814,11 +2858,6 @@ function EditEventModal({
               checked={showOnBar}
               onChange={setShowOnBar}
             />
-            <ModalCheck
-              label="Closes /book/table for this date"
-              checked={blocksTableBookings}
-              onChange={setBlocksTableBookings}
-            />
             {poolTagged(category, extraTags) && (
               <ModalCheck
                 label="Pause online pool bookings during this event"
@@ -2832,14 +2871,52 @@ function EditEventModal({
               onChange={setRegistrationOpen}
             />
           </div>
+          {/* Closes /book/table sits just above the pool-pause clocks for clarity (founder, 23 Dec 2026) */}
+          <div className="mt-3 flex flex-wrap gap-4 text-xs">
+            <ModalCheck
+              label="Closes /book/table for this date"
+              checked={blocksTableBookings}
+              onChange={setBlocksTableBookings}
+            />
+          </div>
           {poolTagged(category, extraTags) && blocksPool && (
             <div className="mt-3 rounded-lg border border-gold/25 bg-gold/5 p-3">
-              <p className="mb-2 text-xs text-cream/60">
+              <p className="mb-3 text-xs text-cream/60">
                 Online pool-table bookings (/book/pool) are blocked for this
-                date between these times — both tables are reserved for the
-                event. Widen or trim it for a late start or early finish; it
-                defaults to the event hours.
+                date between these times.{" "}
+                {poolBlockTables === 1
+                  ? "One table is reserved for the event; the other stays bookable online."
+                  : "Both tables are reserved for the event."}{" "}
+                Widen or trim the times for a late start or early finish; they
+                default to the event hours.
               </p>
+              <div className="mb-3">
+                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-cream/50">
+                  Tables this event uses
+                </p>
+                <div className="flex gap-2">
+                  {[
+                    { n: 1, label: "1 table", sub: "other stays bookable" },
+                    { n: 2, label: "Both tables", sub: "pool fully closed" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.n}
+                      type="button"
+                      onClick={() => setPoolBlockTables(opt.n)}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-left transition ${
+                        poolBlockTables === opt.n
+                          ? "border-gold bg-gold/15 text-cream"
+                          : "border-cream/15 bg-black/20 text-cream/60 hover:border-cream/30"
+                      }`}
+                    >
+                      <span className="block text-xs font-bold">{opt.label}</span>
+                      <span className="block text-[10px] text-cream/50">
+                        {opt.sub}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <ModalField label="Pause pool from">
                   <input

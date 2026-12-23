@@ -108,6 +108,11 @@ export type DbEvent = {
   /** Manual pause-window end (HH:MM[:SS]). Pre-filled from end_time.
    *  When absent the booking functions block 4h from the start. */
   pool_block_end?: string | null;
+  /** How many of the two pool tables this event takes (1 or 2).
+   *  2 (or null) reserves both, closing online booking; 1 leaves the
+   *  other table bookable online during the event (e.g. a Killer night
+   *  that only uses one table). Read by pool-availability / pool-checkout. */
+  pool_block_tables?: number | null;
   // ── Deal / special poster data (added 2026-10-19) ──────────────────────────
   // The structured fields behind a deal/special poster, so it can be
   // cross-generated for the website, the drinks-zine cover and the team-hub
@@ -431,6 +436,7 @@ export const CASCADE_FIELDS = [
   "blocks_pool_bookings",
   "pool_block_start",
   "pool_block_end",
+  "pool_block_tables",
   "ticket_price",
   "poster_footer",
   "poster_subcopy",
