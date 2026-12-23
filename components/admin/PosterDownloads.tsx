@@ -27,6 +27,7 @@ import {
   loadImage,
   posterName,
   renderEventPoster,
+  type PosterMode,
   type PosterSize,
 } from "@/lib/poster/engine";
 
@@ -110,7 +111,7 @@ export default function PosterDownloads({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photoKey]);
 
-  async function remake(size: PosterSize, tag: string) {
+  async function remake(size: PosterSize, mode: PosterMode, tag: string) {
     const imgs = imgsRef.current;
     const list = r.photos ?? [];
     if (!imgs.length) return;
@@ -123,11 +124,10 @@ export default function PosterDownloads({
         throw new Error(
           "The poster typeface didn't load, so the download would come out in the wrong font. Reload the page and try again.",
         );
-      // The A3 is the PRINT copy — always black ink on paper (negative). Even a
-      // 'natural' photo prints here: on the A3 it's desaturated to greyscale at
-      // draw time, so it comes out as a real B&W photo, not colour snapshots.
-      // The post / story stay in colour.
-      const mode = size === "a3" ? "negative" : "colour";
+      // Two print copies share the A3 size (3508×4961): 'colour' is the full-
+      // colour poster (colour art on black), 'negative' is BLACK INK ON PAPER —
+      // inverted, with a 'natural' poster's photos desaturated to a real B&W
+      // photo at draw time. The post and story are always colour.
       const cv = await renderEventPoster({
         name,
         date,
@@ -226,7 +226,7 @@ export default function PosterDownloads({
             <button
               type="button"
               disabled={remakeDisabled}
-              onClick={() => remake("zine", "Deal-page")}
+              onClick={() => remake("zine", "colour", "Deal-page")}
               className={`${BTN} border border-plonkYellow/40 text-plonkYellow hover:bg-plonkYellow/10`}
             >
               {busy === "Deal-page" ? "Building…" : "⬇ Deal poster · page shape"}
@@ -235,7 +235,7 @@ export default function PosterDownloads({
           <button
             type="button"
             disabled={remakeDisabled}
-            onClick={() => remake("ig", "IG-post")}
+            onClick={() => remake("ig", "colour", "IG-post")}
             className={`${BTN} bg-plonkPink text-white hover:brightness-110`}
           >
             {busy === "IG-post" ? "Building…" : "⬇ Instagram post · 1080×1350"}
@@ -243,7 +243,7 @@ export default function PosterDownloads({
           <button
             type="button"
             disabled={remakeDisabled}
-            onClick={() => remake("story", "IG-story")}
+            onClick={() => remake("story", "colour", "IG-story")}
             className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
           >
             {busy === "IG-story" ? "Building…" : "⬇ Instagram story · 1080×1920"}
@@ -251,12 +251,22 @@ export default function PosterDownloads({
           <button
             type="button"
             disabled={remakeDisabled}
-            onClick={() => remake("a3", "A3-print")}
+            onClick={() => remake("a3", "colour", "A3-colour")}
+            className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
+          >
+            {busy === "A3-colour"
+              ? "Building…"
+              : "⬇ Print · full colour (A3, with QR)"}
+          </button>
+          <button
+            type="button"
+            disabled={remakeDisabled}
+            onClick={() => remake("a3", "negative", "A3-print")}
             className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
           >
             {busy === "A3-print"
               ? "Building…"
-              : "⬇ A3 print · black on paper (with QR)"}
+              : "⬇ Print · black on paper (A3, inverted, with QR)"}
           </button>
           {!ready && (
             <p className="text-[10px] text-cream/40">Loading the picture…</p>
