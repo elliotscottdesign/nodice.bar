@@ -4034,24 +4034,23 @@ function CalendarView({
     onMonthChange({ year: d.getFullYear(), month: d.getMonth() });
   }
 
-  // Calendar chip palette — coloured by CATEGORY (the one tag, founder 19 Oct
-  // 2026), kept in lock-step with adminCategoryDot() / adminEventLeftStripe()
-  // above so the dropdown, list and calendar all agree. /35 opacity reads
-  // cleanly on the dark cell background.
+  // Calendar chip palette — coloured by the event's TAG GROUP, using the SAME
+  // five colours as the public /events calendar (founder 2026-11-25:
+  // POOL=teal · FOOD=green · SPECIALS=orange · DJ=blue · DEAL=purple), so the
+  // admin calendar reads like the front end. Solid /90 background + white text
+  // so every pill is legible on the dark grid (founder, 23 Dec 2026). The old
+  // per-category map leant on plonkYellow for deals — since repointed to the
+  // brand red — with dark text, so the 200+ daily-deal pills read as an
+  // unreadable muddy maroon.
   function chipClass(ev: DbEvent): string {
-    const cat = ev.category;
-    if (cat === "dj_night")                     return "bg-plonkPink/35 text-white border-plonkPink";
-    if (cat === "pool_tournament_doubles")      return "bg-red-500/35 text-white border-red-400";
-    if (cat === "pool_tournament_singles")      return "bg-rose-400/35 text-white border-rose-300";
-    if (cat === "pool_special")                 return "bg-purple-500/35 text-white border-purple-400";
-    if (cat === "ping_pong")                    return "bg-sky-500/35 text-white border-sky-400";
-    if (cat === "food_event")                   return "bg-orange-500/35 text-white border-orange-400";
-    if (cat === "drink_special")                return "bg-plonkYellow/35 text-ink border-plonkYellow";
-    if (cat === "special_event")                return "bg-sky-600/35 text-white border-sky-500";
-    if (cat === "bingo")                        return "bg-fuchsia-500/35 text-white border-fuchsia-400";
-    if (cat === "arcade")                       return "bg-cyan-500/35 text-white border-cyan-400";
-    if (cat === "golf")                         return "bg-emerald-500/35 text-white border-emerald-400";
-    return "bg-cream/15 text-cream/90 border-cream/25";
+    switch (tagForCategory(ev.category)) {
+      case "POOL":     return "bg-teal-500/90 text-white border-teal-300/50";
+      case "FOOD":     return "bg-green-500/90 text-white border-green-300/50";
+      case "SPECIALS": return "bg-orange-500/90 text-white border-orange-300/50";
+      case "DJ":       return "bg-sky-500/90 text-white border-sky-300/50";
+      case "DEAL":     return "bg-purple-500/90 text-white border-purple-300/50";
+      default:         return "bg-ink/80 text-white border-cream/25";
+    }
   }
 
   return (
