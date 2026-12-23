@@ -64,6 +64,10 @@ export default function PosterDownloads({
   flyerPosterUrl,
   recipe,
   isDeal,
+  sourcePhotoUrl,
+  subcopy,
+  footer,
+  qrUrl,
 }: {
   name: string;
   date: string;
@@ -76,6 +80,14 @@ export default function PosterDownloads({
   /** How the poster was built — carries every photo with its own crop. */
   recipe?: PosterRecipe | Record<string, unknown> | null;
   isDeal?: boolean;
+  /** The single source photo (poster_image_url) an older poster was built from,
+   *  before full recipes were saved. With it we can still render the proper
+   *  black-on-paper print (lettering inverted, photo kept as a clean B&W) even
+   *  with no recipe — the poster colour doesn't matter for that print. */
+  sourcePhotoUrl?: string | null;
+  subcopy?: string | null;
+  footer?: string | null;
+  qrUrl?: string | null;
 }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -87,6 +99,9 @@ export default function PosterDownloads({
   // Re-making a size needs the photos it was built from.
   const canRemake = !!r.photos?.length;
   const photoKey = (r.photos ?? []).map((p) => p.sourceUrl).join("|");
+  // No full recipe, but the single source photo survives → we can still render
+  // the proper black-on-paper print (the poster colour is irrelevant for it).
+  const canRebuildNegative = !canRemake && !!sourcePhotoUrl;
 
   useEffect(() => {
     let alive = true;
@@ -242,6 +257,48 @@ export default function PosterDownloads({
     }
   }
 
+  // Proper black-on-paper print for an older poster with no recipe: re-render it
+  // from the stored SOURCE photo + its words, in the engine's negative mode, so
+  // the lettering inverts to black ink and the photo stays a clean B&W (never a
+  // negative). The poster colour is unknown but doesn't matter here — negative
+  // mode draws the lettering black whatever the colour.
+  async function rebuildNegative() {
+    if (!sourcePhotoUrl) return;
+    setBusy("A3-print");
+    setErr("");
+    setDone("");
+    try {
+      const ok = await ensureFont();
+      if (!ok)
+        throw new Error(
+          "The poster typeface didn't load, so the download would come out in the wrong font. Reload the page and try again.",
+        );
+      const img = await loadImage(sourcePhotoUrl);
+      const cv = await renderEventPoster({
+        name,
+        date,
+        start,
+        end,
+        detail: subcopy || "",
+        price: "",
+        colour: "#ffffff", // ignored in negative mode
+        size: "a3",
+        mode: "negative",
+        treatment: "natural",
+        dealLayout: isDeal,
+        footer: footer || undefined,
+        qrUrl: qrUrl || undefined,
+        imgs: [{ img, exposure: 1, ox: 0.5, oy: 0.5, z: 1 }],
+      });
+      await downloadCanvas(cv, posterName(name, date, "A3-print"));
+      setDone("Downloaded — it's in your Downloads folder.");
+    } catch (e) {
+      setErr(describe(e, "Couldn't make that download."));
+    } finally {
+      setBusy("");
+    }
+  }
+
   if (!posterUrl && !canRemake) {
     return (
       <p className="text-[11px] leading-relaxed text-cream/45">
@@ -273,7 +330,7 @@ export default function PosterDownloads({
           <p className="text-[11px] leading-relaxed text-cream/50">
             {canRemake
               ? "These are made from the poster that's on this event — you don't have to build it again."
-              : "Made from the finished poster image: post, story and the full-colour print. The black-on-paper print (inverts the lettering but keeps the photo) needs the poster's layers — re-save it once in the maker to unlock that one too."}
+              : "Made from the poster that's on this event — no need to rebuild it."}
           </p>
         </Hint>
       </div>
@@ -327,14 +384,18 @@ export default function PosterDownloads({
           : `⬇ Print · full colour (A3${canRemake ? ", with QR" : ""})`}
       </button>
       {/* The black-on-paper print inverts the LETTERING only and keeps the photo
-          normal — that needs the poster's separate layers (the recipe). A flat
-          baked image can't be split, so inverting it turns the photo into a
-          negative; we only offer this when there's a recipe to do it right. */}
-      {canRemake && (
+          as a clean B&W — that needs the poster's layers. With a recipe the
+          engine does it from every layer; with no recipe but a surviving source
+          photo we rebuild it from that photo. Only a flat image with no source
+          photo at all can't do it (inverting the flat baked image would turn the
+          photo into a negative), so the button is hidden only then. */}
+      {(canRemake || canRebuildNegative) && (
         <button
           type="button"
           disabled={coreDisabled}
-          onClick={() => remake("a3", "negative", "A3-print")}
+          onClick={() =>
+            canRemake ? remake("a3", "negative", "A3-print") : rebuildNegative()
+          }
           className={`${BTN} border border-cream/25 text-cream/90 hover:bg-cream/5`}
         >
           {busy === "A3-print"

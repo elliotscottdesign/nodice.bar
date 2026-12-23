@@ -1242,6 +1242,10 @@ export default function EventsAdminClient() {
                 flyerPosterUrl={flyerPosterUrl || null}
                 recipe={posterRecipe}
                 isDeal={isDealEvent(category, subcategory)}
+                sourcePhotoUrl={posterImageUrl || null}
+                subcopy={posterSubcopy || null}
+                footer={posterFooter || null}
+                qrUrl={posterQrUrl || null}
               />
             </div>
           </Section>
@@ -2716,6 +2720,10 @@ function EditEventModal({
               flyerPosterUrl={posterLocked ? null : flyerPosterUrl || null}
               recipe={posterLocked ? null : posterRecipe}
               isDeal={isDealEvent(event.category, subcategory)}
+              sourcePhotoUrl={posterLocked ? null : posterImageUrl || null}
+              subcopy={posterSubcopy || null}
+              footer={posterFooter || null}
+              qrUrl={posterQrUrl || null}
             />
           </ModalField>
 
