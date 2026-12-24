@@ -329,18 +329,7 @@ export default function EventPosterStudio({
   const [showSaved, setShowSaved] = useState(
     () => !saved.photos?.length && !!currentPosterUrl,
   );
-  // Drop out of "showing the saved poster" the moment the founder changes
-  // anything real — a photo added/removed, the colour, or the treatment. Skips
-  // the first run so mounting isn't counted as an edit, and watches the photo
-  // COUNT (not the array) so an image finishing loading doesn't trip it.
   const touchedOnce = useRef(false);
-  useEffect(() => {
-    if (!touchedOnce.current) {
-      touchedOnce.current = true;
-      return;
-    }
-    setShowSaved(false);
-  }, [colour, treatment, photos.length]);
 
   // ---- Copy that goes on the poster ----
   // Both lines are SUGGESTED from the event above and keep following it as the
@@ -400,6 +389,29 @@ export default function EventPosterStudio({
   useEffect(() => {
     if (!dayTouched) setDayLabel(defaultDayLabel || "");
   }, [defaultDayLabel, dayTouched]);
+
+  // Drop out of "showing the saved poster" the moment the founder changes
+  // anything real — a photo added/removed, the colour, the treatment, OR any of
+  // the words (the info line, the price, the footer, the day label). Editing
+  // only the copy used to leave showSaved stuck on, which hid the Save button so
+  // typed changes couldn't be saved (founder, 23 Dec 2026). Skips the first run
+  // so mounting isn't counted as an edit, and watches photo COUNT (not the
+  // array) so an image finishing loading doesn't trip it.
+  useEffect(() => {
+    if (!touchedOnce.current) {
+      touchedOnce.current = true;
+      return;
+    }
+    setShowSaved(false);
+  }, [
+    colour,
+    treatment,
+    photos.length,
+    detailTouched,
+    priceTouched,
+    footerTouched,
+    dayTouched,
+  ]);
 
   // ---- Chrome ----
   // Deals open on the page shape (what the zine cover uses); others on the post.
