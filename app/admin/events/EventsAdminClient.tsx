@@ -417,6 +417,7 @@ export default function EventsAdminClient() {
   // Sort key — see SORT_OPTIONS below for the dropdown labels.
   type SortKey =
     | "upcoming"
+    | "past"
     | "date-desc"
     | "sold-desc"
     | "sold-asc"
@@ -728,6 +729,15 @@ export default function EventsAdminClient() {
             : b.event_date.localeCompare(a.event_date);
         });
         break;
+      }
+      case "past": {
+        // Only the events that have already happened, most recent first — for
+        // looking back over past nights (founder, 26 Dec 2026). Future and
+        // today's events are left out entirely.
+        const today = new Date().toLocaleDateString("en-CA"); // local YYYY-MM-DD
+        return sorted
+          .filter((e) => e.event_date < today)
+          .sort((a, b) => b.event_date.localeCompare(a.event_date));
       }
       case "date-desc":
         sorted.sort((a, b) => b.event_date.localeCompare(a.event_date));
@@ -3748,6 +3758,7 @@ void createPortal;
 // =============================================================
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: "upcoming",     label: "Upcoming" },
+  { value: "past",         label: "Past events" },
   { value: "date-desc",    label: "Furthest first" },
   { value: "sold-desc",    label: "Most sold" },
   { value: "sold-asc",     label: "Least sold" },
@@ -3758,6 +3769,7 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 
 type SortKey =
   | "upcoming"
+  | "past"
   | "date-desc"
   | "sold-desc"
   | "sold-asc"
