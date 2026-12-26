@@ -416,14 +416,14 @@ export default function EventsAdminClient() {
   const [search, setSearch] = useState("");
   // Sort key — see SORT_OPTIONS below for the dropdown labels.
   type SortKey =
-    | "date-asc"
+    | "upcoming"
     | "date-desc"
     | "sold-desc"
     | "sold-asc"
     | "revenue-desc"
     | "name-asc"
     | "created-desc";
-  const [sortBy, setSortBy] = useState<SortKey>("date-asc");
+  const [sortBy, setSortBy] = useState<SortKey>("upcoming");
   // Category filter — multi-select. Empty set = "all categories"
   // (default). Tick one or more to narrow both the list and the
   // calendar grid. Combines naturally with related types — e.g.
@@ -711,9 +711,24 @@ export default function EventsAdminClient() {
 
     const sorted = [...filtered];
     switch (sortBy) {
-      case "date-asc":
-        sorted.sort((a, b) => a.event_date.localeCompare(b.event_date));
+      case "upcoming": {
+        // Next upcoming event at the very top: everything today-or-later comes
+        // first (nearest date first), then past events below (most recent past
+        // first) so the list opens on what's coming, not on old nights
+        // (founder, 26 Dec 2026). event_date is YYYY-MM-DD, so string compare
+        // is date order.
+        const today = new Date().toLocaleDateString("en-CA"); // local YYYY-MM-DD
+        const future = (d: string) => d >= today;
+        sorted.sort((a, b) => {
+          const af = future(a.event_date);
+          const bf = future(b.event_date);
+          if (af !== bf) return af ? -1 : 1;
+          return af
+            ? a.event_date.localeCompare(b.event_date)
+            : b.event_date.localeCompare(a.event_date);
+        });
         break;
+      }
       case "date-desc":
         sorted.sort((a, b) => b.event_date.localeCompare(a.event_date));
         break;
@@ -1709,7 +1724,7 @@ export default function EventsAdminClient() {
               </div>
 
               {/* List counter — useful when filtered. */}
-              {(search || sortBy !== "date-asc" || categoryFilter.size > 0 || editedOnly || rootsOnly) && (
+              {(search || sortBy !== "upcoming" || categoryFilter.size > 0 || editedOnly || rootsOnly) && (
                 <p className="mb-3 text-[11px] uppercase tracking-widest text-cream/45">
                   Showing {visibleEvents.length} of {events.length} events
                 </p>
@@ -3732,7 +3747,7 @@ void createPortal;
 // SortDropdown — branded select for the events list ordering
 // =============================================================
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "date-asc",     label: "Soonest first" },
+  { value: "upcoming",     label: "Upcoming" },
   { value: "date-desc",    label: "Furthest first" },
   { value: "sold-desc",    label: "Most sold" },
   { value: "sold-asc",     label: "Least sold" },
@@ -3742,7 +3757,7 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ];
 
 type SortKey =
-  | "date-asc"
+  | "upcoming"
   | "date-desc"
   | "sold-desc"
   | "sold-asc"
