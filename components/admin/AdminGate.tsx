@@ -147,12 +147,6 @@ function LoginForm() {
         >
           {busy ? "Signing in…" : "Sign in"}
         </button>
-
-        <p className="mt-6 text-xs leading-relaxed text-cream/55">
-          New users are created in the Supabase dashboard under
-          Authentication → Users — then add the username → email mapping
-          in <code className="text-cream/85">components/admin/AdminGate.tsx</code>.
-        </p>
       </form>
     </div>
   );
