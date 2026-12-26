@@ -72,6 +72,7 @@ function resolveEmail(input: string): string {
 function LoginForm() {
   const [username, setUsername] = useState("");
   const [pw, setPw] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -120,13 +121,22 @@ function LoginForm() {
         <label className="mt-4 block text-xs font-bold uppercase tracking-widest text-plonkTeal">
           Password
         </label>
-        <input
-          type="password"
-          value={pw}
-          onChange={(e) => setPw(e.target.value)}
-          autoComplete="current-password"
-          className="mt-2 w-full rounded-lg border border-cream/15 bg-ink/40 px-4 py-3 text-sm text-cream outline-none focus:border-plonkTeal"
-        />
+        <div className="relative mt-2">
+          <input
+            type={showPw ? "text" : "password"}
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            autoComplete="current-password"
+            className="w-full rounded-lg border border-cream/15 bg-ink/40 px-4 py-3 pr-16 text-sm text-cream outline-none focus:border-plonkTeal"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPw((v) => !v)}
+            className="absolute inset-y-0 right-0 flex items-center px-4 text-xs font-bold uppercase tracking-wider text-plonkTeal hover:text-plonkTeal/80"
+          >
+            {showPw ? "Hide" : "Show"}
+          </button>
+        </div>
 
         {err && <p className="mt-3 text-sm text-red-400">{err}</p>}
 
