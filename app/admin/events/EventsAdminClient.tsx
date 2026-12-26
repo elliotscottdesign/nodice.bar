@@ -667,7 +667,12 @@ export default function EventsAdminClient() {
     const q = search.trim().toLowerCase();
     // 0) Hide the ticket SHADOW rows of DJ Special Events — the founder manages
     //    each from its DJ night's own row, so it never shows as a second event.
-    const notShadow = events.filter((e) => !e.dj_night_key);
+    //    Also hide PAUSED events: a paused night/deal is switched off everywhere
+    //    on the public site, so it shouldn't clutter the admin calendar or list
+    //    either — it's resumed from its own page (deals from /admin/deals), not
+    //    from here (founder, 26 Dec 2026). Deleted events are removed outright,
+    //    so they never reach this list.
+    const notShadow = events.filter((e) => !e.dj_night_key && !e.paused);
     // 1) Category filter — usually narrows by the most.
     const byCategory =
       categoryFilter.size === 0
