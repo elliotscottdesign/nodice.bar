@@ -111,6 +111,9 @@ export type Enquiry = {
   archived_at: string | null;
   saved_at: string | null;
   followup_at: string | null;
+  // When the office starred this enquiry to float it to the top of the board.
+  // Null = not starred.
+  starred_at: string | null;
   // The poster built for this booking (party / wedding / leaving drinks…) with
   // the same maker special events use. poster_url is the rendered artwork;
   // poster_recipe is how it was built, so reopening restores the exact poster.
@@ -168,7 +171,7 @@ export type EnquiryMessage = {
 };
 
 const SELECT =
-  "id, source, status, contact_name, contact_email, contact_phone, event_type, party_size, requested_date, date_flex, budget, notes, assigned_to, linked_kind, linked_id, share_token, amount_pence, payment_url, paid_at, last_emailed_at, lead_bucket, enquiry_type, archived_at, saved_at, followup_at, poster_url, poster_recipe, genre, genre_confidence, draft_subject, draft_body, draft_category, draft_confidence, draft_needs_review, draft_generated_at, created_at, updated_at";
+  "id, source, status, contact_name, contact_email, contact_phone, event_type, party_size, requested_date, date_flex, budget, notes, assigned_to, linked_kind, linked_id, share_token, amount_pence, payment_url, paid_at, last_emailed_at, lead_bucket, enquiry_type, archived_at, saved_at, followup_at, starred_at, poster_url, poster_recipe, genre, genre_confidence, draft_subject, draft_body, draft_category, draft_confidence, draft_needs_review, draft_generated_at, created_at, updated_at";
 
 export const SOURCE_LABEL: Record<EnquirySource, string> = {
   party_form: "Party form",
@@ -399,6 +402,20 @@ export async function unsaveEnquiry(id: string): Promise<void> {
   const { error } = await supabase()
     .from("enquiries")
     .update({ saved_at: null })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+// Star / unstar = flag an enquiry so it floats to the top of its board column
+// (while the "Star on top" sort is on). Doesn't move it off any shelf — a
+// starred enquiry stays active / saved / archived exactly as before.
+export async function setEnquiryStar(
+  id: string,
+  starred: boolean,
+): Promise<void> {
+  const { error } = await supabase()
+    .from("enquiries")
+    .update({ starred_at: starred ? new Date().toISOString() : null })
     .eq("id", id);
   if (error) throw error;
 }

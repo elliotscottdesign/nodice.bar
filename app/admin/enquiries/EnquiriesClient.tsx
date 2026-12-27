@@ -58,6 +58,7 @@ import {
   unarchiveEnquiry,
   saveEnquiryForLater,
   unsaveEnquiry,
+  setEnquiryStar,
   setEnquiryFollowup,
   clearEnquiryFollowup,
   setEnquiryPoster,
@@ -443,6 +444,13 @@ function BookmarkIcon({ className = "" }: { className?: string }) {
     </svg>
   );
 }
+function StarIcon({ filled = false, className = "" }: { filled?: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.3l6.5-.9z" />
+    </svg>
+  );
+}
 function ArchiveIcon({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
@@ -706,6 +714,18 @@ export default function EnquiriesClient() {
   const [linksOpen, setLinksOpen] = useState(false);
   const [activity, setActivity] = useState<Record<string, EnquiryActivity>>({});
   const [sortBy, setSortBy] = useState<SortKey>("newest");
+  // Float starred enquiries to the top of each column. On by default; the
+  // toggle (persisted) turns the forced order off so cards sit in plain sort
+  // order. Starring a card still works with it off — it just doesn't jump.
+  const [starTop, setStarTop] = useState(true);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setStarTop(window.localStorage.getItem("ndb_enq_star_top") !== "0");
+  }, []);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem("ndb_enq_star_top", starTop ? "1" : "0");
+  }, [starTop]);
   const [onlyOwed, setOnlyOwed] = useState(false);
   const [shelf, setShelf] = useState<Shelf>("active");
   const showArchived = shelf !== "active"; // in a side view (archived/saved)
@@ -826,9 +846,19 @@ export default function EnquiriesClient() {
             (b.followup_at ? new Date(b.followup_at).getTime() : Infinity),
         );
       }
+      // Float starred cards to the top of the column, keeping the order within
+      // the starred / unstarred groups (stable partition). Toggle off = plain
+      // order. "Must respond" always leads with the longest-waiting, so leave
+      // that untouched.
+      if (starTop && !onlyOwed) {
+        m[st] = [
+          ...m[st].filter((e) => e.starred_at),
+          ...m[st].filter((e) => !e.starred_at),
+        ];
+      }
     }
     return m;
-  }, [enquiries, bucket, genreFilter, typeFilter, onlyOwed, sortBy, activity, nowMs, shelf, search]);
+  }, [enquiries, bucket, genreFilter, typeFilter, onlyOwed, sortBy, starTop, activity, nowMs, shelf, search]);
 
   // How many open enquiries we owe a reply on, in this bucket (the badge count).
   const owedCount = useMemo(() => {
@@ -882,6 +912,20 @@ export default function EnquiriesClient() {
       trashEnquiryGmail(e.id).catch(() => {}); // bin the email too
     } catch (err) {
       setErr(describe(err, "Couldn't delete."));
+      await reload();
+    }
+  }
+  // Star / unstar — flips the gold star and floats the card to the top of its
+  // column (while "Star on top" is on). Optimistic; the row stays on its shelf.
+  async function toggleStarOne(e: Enquiry) {
+    const now = e.starred_at ? null : new Date().toISOString();
+    setEnquiries((prev) =>
+      prev.map((x) => (x.id === e.id ? { ...x, starred_at: now } : x)),
+    );
+    try {
+      await setEnquiryStar(e.id, !e.starred_at);
+    } catch (err) {
+      setErr(describe(err, "Couldn't star that."));
       await reload();
     }
   }
@@ -1228,6 +1272,19 @@ export default function EnquiriesClient() {
           </select>
         </label>
 
+        <button
+          type="button"
+          onClick={() => setStarTop((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
+            starTop
+              ? "border-plonkYellow/60 text-plonkYellow"
+              : "border-cream/15 text-cream/55 hover:border-cream/40"
+          }`}
+          title={starTop ? "Starred enquiries sit at the top — click to turn that off" : "Let starred enquiries float to the top of each column"}
+        >
+          <StarIcon filled={starTop} /> Star on top
+        </button>
+
         {/* view switch */}
         <div className="inline-flex overflow-hidden rounded-full border border-cream/15">
           {(
@@ -1500,6 +1557,23 @@ export default function EnquiriesClient() {
                           )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
+                          {/* Star — floats this card to the top of the column */}
+                          <button
+                            type="button"
+                            title={e.starred_at ? "Starred — sits at the top. Click to unstar." : "Star — float to the top of this column"}
+                            aria-pressed={!!e.starred_at}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              toggleStarOne(e);
+                            }}
+                            className={`rounded border p-1 transition ${
+                              e.starred_at
+                                ? "border-plonkYellow/60 text-plonkYellow"
+                                : "border-cream/20 text-cream/40 hover:border-plonkYellow/60 hover:text-plonkYellow"
+                            }`}
+                          >
+                            <StarIcon filled={!!e.starred_at} />
+                          </button>
                           {/* >24h with no reply from us */}
                           {f.overdue && (
                             <span title="Waiting over 24h — needs a reply" className="text-red-500">
