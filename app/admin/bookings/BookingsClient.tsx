@@ -358,7 +358,7 @@ export default function BookingsClient() {
             value={jumpDate}
             onChange={setJumpDate}
             placeholder="Jump to date"
-            className={`rounded-full border px-3 py-1 text-xs font-semibold tracking-normal focus:outline-none ${
+            buttonClassName={`rounded-full border px-3 py-1 text-xs font-semibold ${
               jumpDate
                 ? "border-plonkYellow bg-plonkYellow/10 text-plonkYellow"
                 : "border-cream/15 bg-ink/40 text-cream/75 focus:border-plonkPink"

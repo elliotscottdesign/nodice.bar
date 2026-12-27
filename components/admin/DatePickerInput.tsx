@@ -55,6 +55,7 @@ export default function DatePickerInput({
   disabledDaysOfWeek,
   disabledDates,
   className,
+  buttonClassName,
   placeholder = "Pick a date",
 }: {
   value: string; // YYYY-MM-DD
@@ -68,6 +69,12 @@ export default function DatePickerInput({
    *  (World Cup match nights, food residencies). */
   disabledDates?: string[];
   className?: string;
+  /** Replaces the trigger button's default box styling (border, rounding,
+   *  padding, background, colours). Use this — not `className`, which styles the
+   *  outer wrapper — to restyle the control itself, so there's only ONE border.
+   *  Passing the pill styling via `className` as well as the button's own box
+   *  used to draw a double outline (founder, 27 Dec 2026). */
+  buttonClassName?: string;
   placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -100,7 +107,10 @@ export default function DatePickerInput({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between rounded-lg border border-cream/15 bg-ink/40 px-4 py-2.5 text-left text-sm text-cream focus:border-plonkTeal focus:outline-none"
+        className={`flex w-full items-center justify-between text-left focus:outline-none ${
+          buttonClassName ??
+          "rounded-lg border border-cream/15 bg-ink/40 px-4 py-2.5 text-sm text-cream focus:border-plonkTeal"
+        }`}
       >
         <span className={value ? "" : "text-cream/40"}>
           {value ? formatDisplay(value) : placeholder}
