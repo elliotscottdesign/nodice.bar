@@ -345,10 +345,10 @@ function CardTagPicker({
         title="Tap to change the category"
         className={
           segment
-            ? `w-full rounded-r-full px-2 py-1.5 font-bold uppercase tracking-wider transition ${
+            ? `w-full rounded-r-full px-2 py-2 font-bold uppercase tracking-wider text-white transition ${
                 isSet
-                  ? "text-cream/75 hover:bg-cream/5 hover:text-plonkTeal"
-                  : "text-cream/40 hover:bg-cream/5 hover:text-plonkTeal/80"
+                  ? "bg-violet-600 hover:bg-violet-500"
+                  : "bg-violet-700 hover:bg-violet-500"
               }`
             : `rounded border px-1.5 py-0.5 font-bold transition ${
                 isSet
@@ -564,13 +564,20 @@ const STATUS_PILL_ACTIVE: Record<EnquiryStatus, string> = {
   lost: "border-red-500 bg-red-500/15 text-red-400",
 };
 
-// Active-segment fill for the segmented stage control (no border — the
-// segments share one outer border with dividers between them).
-const STATUS_SEG_ACTIVE: Record<EnquiryStatus, string> = {
-  new: "bg-sky-500/20 text-sky-300",
-  pencilled: "bg-amber-400/20 text-amber-300",
-  confirmed: "bg-emerald-500/20 text-emerald-400",
-  lost: "bg-red-500/20 text-red-400",
+// Opaque colour-coded fills for the segmented stage control. Every stage shows
+// its colour at all times (BASE); the enquiry's CURRENT stage is the brighter
+// shade + an inset ring (ON). Matches the action bar below it.
+const STATUS_SEG_BASE: Record<EnquiryStatus, string> = {
+  new: "bg-sky-600 text-white hover:bg-sky-500",
+  pencilled: "bg-amber-500 text-ink hover:bg-amber-400",
+  confirmed: "bg-emerald-600 text-white hover:bg-emerald-500",
+  lost: "bg-red-600 text-white hover:bg-red-500",
+};
+const STATUS_SEG_ON: Record<EnquiryStatus, string> = {
+  new: "bg-sky-400 text-ink ring-1 ring-inset ring-white/80",
+  pencilled: "bg-amber-300 text-ink ring-1 ring-inset ring-white/80",
+  confirmed: "bg-emerald-400 text-ink ring-1 ring-inset ring-white/80",
+  lost: "bg-red-400 text-ink ring-1 ring-inset ring-white/80",
 };
 
 const SOURCES: EnquirySource[] = [
@@ -3040,21 +3047,19 @@ function EnquiryDrawer({
           </button>
         </div>
 
-        {/* Stage mover — one segmented control: NEW · PENCILLED · CONFIRMED ·
-            LOST · CHASE · TAG. Chase opens the follow-up panel; Tag re-files the
-            enquiry (same categories as the card). */}
-        <div className="mb-4 flex w-full rounded-full border border-cream/15 bg-ink/40 text-[11px] font-bold uppercase tracking-wider">
-          {STATUS_ORDER.map((st, i) => (
+        {/* Stage mover — one segmented control, opaque colour-coded to match the
+            action bar (founder, 27 Dec): NEW blue · PENCILLED amber · CONFIRMED
+            green · LOST red · CHASE orange · TAG violet. The enquiry's current
+            stage is the brighter shade + ring. Chase opens the follow-up panel;
+            Tag re-files the enquiry (same categories as the card). */}
+        <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
+          {STATUS_ORDER.map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => onMove(enquiry.id, st)}
-              className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
-                i === 0 ? "rounded-l-full" : ""
-              } ${
-                enquiry.status === st
-                  ? STATUS_SEG_ACTIVE[st]
-                  : "text-cream/60 hover:bg-cream/5"
+              className={`flex-1 border-r border-black/25 px-2 py-2 transition ${
+                enquiry.status === st ? STATUS_SEG_ON[st] : STATUS_SEG_BASE[st]
               }`}
             >
               {STATUS_LABEL[st]}
@@ -3063,10 +3068,10 @@ function EnquiryDrawer({
           <button
             type="button"
             onClick={() => setChaseOpen((v) => !v)}
-            className={`flex-1 border-r border-cream/15 px-2 py-1.5 transition ${
+            className={`flex-1 border-r border-black/25 px-2 py-2 transition ${
               chaseOpen || enquiry.followup_at
-                ? "bg-amber-400/20 text-amber-300"
-                : "text-cream/55 hover:bg-cream/5"
+                ? "bg-orange-400 text-ink ring-1 ring-inset ring-white/80"
+                : "bg-orange-600 text-white hover:bg-orange-500"
             }`}
             title="Follow-up date, pipeline and type"
           >
