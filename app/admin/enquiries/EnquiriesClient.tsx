@@ -345,10 +345,10 @@ function CardTagPicker({
         title="Tap to change the category"
         className={
           segment
-            ? `w-full rounded-r-full px-2 py-2 font-bold uppercase tracking-wider text-white transition ${
+            ? `w-full rounded-r-full px-2 py-2 font-bold uppercase tracking-wider transition ${
                 isSet
-                  ? "bg-violet-600 hover:bg-violet-500"
-                  : "bg-violet-700 hover:bg-violet-500"
+                  ? "bg-violet-500/25 text-violet-200 hover:bg-violet-500/35"
+                  : "bg-violet-500/15 text-violet-300 hover:bg-violet-500/30"
               }`
             : `rounded border px-1.5 py-0.5 font-bold transition ${
                 isSet
@@ -564,20 +564,20 @@ const STATUS_PILL_ACTIVE: Record<EnquiryStatus, string> = {
   lost: "border-red-500 bg-red-500/15 text-red-400",
 };
 
-// Opaque colour-coded fills for the segmented stage control. Every stage shows
-// its colour at all times (BASE); the enquiry's CURRENT stage is the brighter
-// shade + an inset ring (ON). Matches the action bar below it.
+// Translucent colour-coded fills for the segmented stage control. Every stage
+// shows its colour at all times as a soft tint (BASE); the enquiry's CURRENT
+// stage is a stronger tint + an inset ring (ON). Matches the action bar below.
 const STATUS_SEG_BASE: Record<EnquiryStatus, string> = {
-  new: "bg-sky-600 text-white hover:bg-sky-500",
-  pencilled: "bg-amber-500 text-ink hover:bg-amber-400",
-  confirmed: "bg-emerald-600 text-white hover:bg-emerald-500",
-  lost: "bg-red-600 text-white hover:bg-red-500",
+  new: "bg-sky-500/20 text-sky-300 hover:bg-sky-500/30",
+  pencilled: "bg-amber-400/20 text-amber-300 hover:bg-amber-400/30",
+  confirmed: "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30",
+  lost: "bg-red-500/20 text-red-300 hover:bg-red-500/30",
 };
 const STATUS_SEG_ON: Record<EnquiryStatus, string> = {
-  new: "bg-sky-400 text-ink ring-1 ring-inset ring-white/80",
-  pencilled: "bg-amber-300 text-ink ring-1 ring-inset ring-white/80",
-  confirmed: "bg-emerald-400 text-ink ring-1 ring-inset ring-white/80",
-  lost: "bg-red-400 text-ink ring-1 ring-inset ring-white/80",
+  new: "bg-sky-500/35 text-sky-200 ring-1 ring-inset ring-sky-400/60",
+  pencilled: "bg-amber-400/35 text-amber-200 ring-1 ring-inset ring-amber-300/60",
+  confirmed: "bg-emerald-500/35 text-emerald-200 ring-1 ring-inset ring-emerald-400/60",
+  lost: "bg-red-500/35 text-red-200 ring-1 ring-inset ring-red-400/60",
 };
 
 const SOURCES: EnquirySource[] = [
@@ -3047,10 +3047,10 @@ function EnquiryDrawer({
           </button>
         </div>
 
-        {/* Stage mover — one segmented control, opaque colour-coded to match the
-            action bar (founder, 27 Dec): NEW blue · PENCILLED amber · CONFIRMED
+        {/* Stage mover — one segmented control, translucent colour-coded to match
+            the action bar (founder, 27 Dec): NEW blue · PENCILLED amber · CONFIRMED
             green · LOST red · CHASE orange · TAG violet. The enquiry's current
-            stage is the brighter shade + ring. Chase opens the follow-up panel;
+            stage is a stronger tint + ring. Chase opens the follow-up panel;
             Tag re-files the enquiry (same categories as the card). */}
         <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
           {STATUS_ORDER.map((st) => (
@@ -3058,7 +3058,7 @@ function EnquiryDrawer({
               key={st}
               type="button"
               onClick={() => onMove(enquiry.id, st)}
-              className={`flex-1 border-r border-black/25 px-2 py-2 transition ${
+              className={`flex-1 border-r border-white/10 px-2 py-2 transition ${
                 enquiry.status === st ? STATUS_SEG_ON[st] : STATUS_SEG_BASE[st]
               }`}
             >
@@ -3068,10 +3068,10 @@ function EnquiryDrawer({
           <button
             type="button"
             onClick={() => setChaseOpen((v) => !v)}
-            className={`flex-1 border-r border-black/25 px-2 py-2 transition ${
+            className={`flex-1 border-r border-white/10 px-2 py-2 transition ${
               chaseOpen || enquiry.followup_at
-                ? "bg-orange-400 text-ink ring-1 ring-inset ring-white/80"
-                : "bg-orange-600 text-white hover:bg-orange-500"
+                ? "bg-orange-500/35 text-orange-200 ring-1 ring-inset ring-orange-400/60"
+                : "bg-orange-500/20 text-orange-300 hover:bg-orange-500/30"
             }`}
             title="Follow-up date, pipeline and type"
           >
@@ -3090,8 +3090,8 @@ function EnquiryDrawer({
         </div>
 
         {/* Action bar — moved up under the stage control, colour-coded with
-            opaque segments (founder, 16 Dec). Notes / + Note / Invite expand a
-            panel below; Save / Archive / Delete act. */}
+            translucent segments (founder, 16 Dec; translucent 27 Dec). Notes /
+            + Note / Invite expand a panel below; Save / Archive / Delete act. */}
         <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
           {(() => {
             const n = toBullets(notes).length;
@@ -3104,7 +3104,7 @@ function EnquiryDrawer({
               <button
                 type="button"
                 onClick={() => setBottomPanel((p) => (p === key ? null : key))}
-                className={`flex-1 border-r border-black/25 px-2 py-2 text-white transition ${
+                className={`flex-1 border-r border-white/10 px-2 py-2 transition ${
                   bottomPanel === key ? open : base
                 }`}
               >
@@ -3116,26 +3116,26 @@ function EnquiryDrawer({
                 {tab(
                   "notes",
                   n ? `Notes · ${n}` : "Notes",
-                  "bg-slate-600 hover:bg-slate-500",
-                  "bg-slate-400 ring-1 ring-inset ring-white/70",
+                  "bg-slate-500/20 text-slate-200 hover:bg-slate-500/30",
+                  "bg-slate-500/35 text-white ring-1 ring-inset ring-white/40",
                 )}
                 {tab(
                   "note",
                   "+ Note",
-                  "bg-sky-600 hover:bg-sky-500",
-                  "bg-sky-400 ring-1 ring-inset ring-white/70",
+                  "bg-sky-500/20 text-sky-300 hover:bg-sky-500/30",
+                  "bg-sky-500/35 text-sky-200 ring-1 ring-inset ring-sky-400/60",
                 )}
                 {tab(
                   "invite",
                   "Invite",
-                  "bg-violet-600 hover:bg-violet-500",
-                  "bg-violet-400 ring-1 ring-inset ring-white/70",
+                  "bg-violet-500/20 text-violet-300 hover:bg-violet-500/30",
+                  "bg-violet-500/35 text-violet-200 ring-1 ring-inset ring-violet-400/60",
                 )}
                 <button
                   type="button"
                   onClick={onSave}
                   title="Save for later — keeps the email in Gmail, clears it from the list"
-                  className="flex-1 border-r border-black/25 bg-emerald-600 px-2 py-2 text-white transition hover:bg-emerald-500"
+                  className="flex-1 border-r border-white/10 bg-emerald-500/20 px-2 py-2 text-emerald-300 transition hover:bg-emerald-500/30"
                 >
                   Save
                 </button>
@@ -3143,7 +3143,7 @@ function EnquiryDrawer({
                   type="button"
                   onClick={onArchive}
                   title="Archive — hide as not relevant and clear it out of the Gmail inbox"
-                  className="flex-1 border-r border-black/25 bg-amber-500 px-2 py-2 text-ink transition hover:bg-amber-400"
+                  className="flex-1 border-r border-white/10 bg-amber-400/20 px-2 py-2 text-amber-300 transition hover:bg-amber-400/30"
                 >
                   Archive
                 </button>
@@ -3151,7 +3151,7 @@ function EnquiryDrawer({
                   type="button"
                   onClick={onDelete}
                   title="Delete — remove from the CRM, archive the email out of Gmail"
-                  className="flex-1 bg-red-600 px-2 py-2 text-white transition hover:bg-red-500"
+                  className="flex-1 bg-red-500/20 px-2 py-2 text-red-300 transition hover:bg-red-500/30"
                 >
                   Delete
                 </button>
