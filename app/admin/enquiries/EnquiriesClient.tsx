@@ -1526,17 +1526,30 @@ export default function EnquiriesClient() {
                               ✓ Done
                             </button>
                           ) : shelf !== "active" ? (
-                            <button
-                              type="button"
-                              title="Bring back to the board"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                restoreOne(e.id, shelf === "saved" ? "saved" : "archived");
-                              }}
-                              className="rounded border border-cream/20 px-1.5 py-0.5 text-[10px] font-bold text-cream/70 transition hover:bg-cream/10"
-                            >
-                              ↩ Restore
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                title="Bring back to the board"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  restoreOne(e.id, shelf === "saved" ? "saved" : "archived");
+                                }}
+                                className="rounded border border-cream/20 px-1.5 py-0.5 text-[10px] font-bold text-cream/70 transition hover:bg-cream/10"
+                              >
+                                ↩ Restore
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete — move its email to the Gmail bin"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  deleteOne(e);
+                                }}
+                                className="rounded border border-cream/20 p-1 text-cream/50 transition hover:border-red-500/60 hover:text-red-400"
+                              >
+                                <TrashIcon />
+                              </button>
+                            </>
                           ) : (
                             <>
                               <button
