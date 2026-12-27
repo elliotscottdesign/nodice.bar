@@ -64,6 +64,7 @@ import {
   clearEnquiryPoster,
   type Shelf,
   tidyEnquiryGmail,
+  trashEnquiryGmail,
   type EnquiryActivity,
   createEnquiry,
   setEnquiryStatus,
@@ -448,6 +449,16 @@ function ArchiveIcon({ className = "" }: { className?: string }) {
       <rect x="3" y="4" width="18" height="4" rx="1" />
       <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
       <path d="M10 12h4" />
+    </svg>
+  );
+}
+function TrashIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M3 6h18" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M6 6v14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6" />
+      <path d="M10 11v6M14 11v6" />
     </svg>
   );
 }
@@ -851,6 +862,26 @@ export default function EnquiriesClient() {
       tidyEnquiryGmail(e.id).catch(() => {}); // clear from Gmail inbox too
     } catch (err) {
       setErr(describe(err, "Couldn't archive."));
+      await reload();
+    }
+  }
+  // Delete = stronger than archive. Takes it off the board AND moves its email
+  // to the Gmail bin (recoverable there for 30 days). Confirmed, not undo-toast,
+  // because binning the email is harder to reverse. The enquiry row itself is
+  // archived (restorable from the Archived view), so any linked booking is kept.
+  async function deleteOne(e: Enquiry) {
+    if (
+      !(await confirmDialog(
+        `Delete “${nameOf(e)}”?\n\nThis takes it off the board and moves its email to the Gmail bin (you can still get it back from the bin for 30 days).`,
+      ))
+    )
+      return;
+    setEnquiries((prev) => prev.filter((x) => x.id !== e.id)); // optimistic
+    try {
+      await archiveEnquiry(e.id);
+      trashEnquiryGmail(e.id).catch(() => {}); // bin the email too
+    } catch (err) {
+      setErr(describe(err, "Couldn't delete."));
       await reload();
     }
   }
@@ -1540,6 +1571,17 @@ export default function EnquiriesClient() {
                                 className="rounded border border-cream/20 p-1 text-cream/50 transition hover:border-red-500/60 hover:text-red-400"
                               >
                                 <ArchiveIcon />
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete — take it off the board and move its email to the Gmail bin"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  deleteOne(e);
+                                }}
+                                className="rounded border border-cream/20 p-1 text-cream/50 transition hover:border-red-500/60 hover:text-red-400"
+                              >
+                                <TrashIcon />
                               </button>
                             </>
                           )}

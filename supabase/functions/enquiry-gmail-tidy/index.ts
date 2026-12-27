@@ -34,11 +34,16 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
-  let b: { enquiry_id?: string };
+  let b: { enquiry_id?: string; trash?: boolean };
   try { b = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
   const enquiryId = (b.enquiry_id ?? "").trim();
   if (!enquiryId) return json({ error: "enquiry_id is required" }, 400);
   if (!GMAIL_SEND_URL) return json({ ok: true, skipped: "gmail not configured" });
+
+  // "tidy" (default) = mark read + archive out of the inbox (kept in All Mail).
+  // "trash" = move the whole thread to the Gmail bin — used when the office
+  // DELETES an enquiry, not when it just archives it.
+  const action = b.trash ? "trash" : "tidy";
 
   const { data: e } = await db
     .from("enquiries")
@@ -52,10 +57,10 @@ Deno.serve(async (req) => {
     const r = await fetch(GMAIL_SEND_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ app: APP_TAG, action: "tidy", message_id: mid }),
+      body: JSON.stringify({ app: APP_TAG, action, message_id: mid }),
     });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; skipped?: string };
-    if (!r.ok || j.error) return json({ error: `Gmail tidy failed: ${j.error || r.status}` }, 502);
+    if (!r.ok || j.error) return json({ error: `Gmail ${action} failed: ${j.error || r.status}` }, 502);
     return json({ ok: true, result: j });
   } catch (err) {
     return json({ error: `Gmail tidy request failed: ${err instanceof Error ? err.message : String(err)}` }, 502);

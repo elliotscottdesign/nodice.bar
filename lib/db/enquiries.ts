@@ -827,6 +827,15 @@ export async function tidyEnquiryGmail(
   return callEdge("enquiry-gmail-tidy", { enquiry_id: enquiryId });
 }
 
+// Move an enquiry's whole email thread to the Gmail BIN (recoverable there for
+// 30 days). Used by Delete — a stronger action than archive, which only tidies
+// the email out of the inbox. Best-effort, same as tidy.
+export async function trashEnquiryGmail(
+  enquiryId: string,
+): Promise<{ ok: boolean; skipped?: string }> {
+  return callEdge("enquiry-gmail-tidy", { enquiry_id: enquiryId, trash: true });
+}
+
 // Ask Claude to draft the next reply from the conversation so far + the AI
 // knowledge/FAQ. Returns the draft text — office reviews/edits before sending.
 export async function draftEnquiryReply(

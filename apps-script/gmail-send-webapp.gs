@@ -48,6 +48,21 @@ function doPost(e) {
     }
   }
 
+  // "trash" — when the office DELETES an enquiry in the CRM, move its whole email
+  // thread to the Gmail bin. Recoverable from the bin for 30 days, then gone.
+  if ((body.action || "").trim() === "trash") {
+    var midX = (body.message_id || "").trim();
+    if (!midX) return sendOut_({ ok: true, skipped: "no message id" });
+    try {
+      var tmX = GmailApp.getMessageById(midX);
+      if (!tmX) return sendOut_({ ok: true, skipped: "not found" });
+      tmX.getThread().moveToTrash();
+      return sendOut_({ ok: true, mode: "trash" });
+    } catch (err) {
+      return sendOut_({ error: String(err) });
+    }
+  }
+
   var to = (body.to || "").trim();
   var subject = body.subject || "No Dice";
   var text = body.body || "";
