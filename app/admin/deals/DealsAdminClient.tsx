@@ -11,7 +11,7 @@
 // so this page is where its parameters grow — inclusions, active windows, till
 // mapping — without bloating the generic event form.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "@/lib/dialog";
 import {
   loadAllEvents,
@@ -43,6 +43,25 @@ function todayIso(): string {
 }
 function rootIdOf(d: DbEvent): string {
   return d.recurrence_parent_id ?? d.id;
+}
+// "Mon 5 Jan" — the short label each deal date shows in the pause calendar.
+function fmtDealDate(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+}
+// Upcoming paused-date stats for a deal's whole series (today forward).
+function pauseStats(series: DbEvent[]): {
+  upcoming: number;
+  paused: number;
+  allPaused: boolean;
+} {
+  const today = todayIso();
+  const up = series.filter((e) => e.event_date >= today);
+  const paused = up.filter((e) => !!e.paused).length;
+  return { upcoming: up.length, paused, allPaused: up.length > 0 && paused === up.length };
 }
 
 // ── Recurrence: none / every day / certain weekdays ──────────────────────────
@@ -230,16 +249,16 @@ export default function DealsAdminClient() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {listed.map((d) => {
-            const instances = deals.filter(
-              (e) => rootIdOf(e) === rootIdOf(d),
-            ).length;
+            const series = deals.filter((e) => rootIdOf(e) === rootIdOf(d));
+            const instances = series.length;
+            const st = pauseStats(series);
             return (
               <button
                 key={d.id}
                 type="button"
                 onClick={() => setEditing(d)}
                 className={`flex gap-3 rounded-xl border p-3 text-left transition hover:border-plonkPink/40 ${
-                  d.paused
+                  st.paused > 0
                     ? "border-plonkYellow/30 bg-plonkYellow/[0.04]"
                     : "border-cream/12 bg-ink/40"
                 }`}
@@ -251,7 +270,7 @@ export default function DealsAdminClient() {
                       src={d.poster_url}
                       alt=""
                       className={`h-full w-full object-contain ${
-                        d.paused ? "opacity-50 grayscale" : ""
+                        st.allPaused ? "opacity-50 grayscale" : ""
                       }`}
                     />
                   ) : null}
@@ -259,9 +278,9 @@ export default function DealsAdminClient() {
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 truncate font-display text-base">
                     <span className="truncate">{d.name}</span>
-                    {d.paused && (
+                    {st.paused > 0 && (
                       <span className="shrink-0 rounded-full border border-plonkYellow/60 bg-plonkYellow/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest text-plonkYellow">
-                        ⏸ Paused
+                        {st.allPaused ? "⏸ Paused" : `⏸ ${st.paused}`}
                       </span>
                     )}
                   </p>
@@ -314,6 +333,204 @@ function Field({
         </Hint>
       )}
     </label>
+  );
+}
+
+// ── Pause schedule ───────────────────────────────────────────────────────────
+// Pick the exact dates a deal is OFF for. It only ever shows THIS deal's own
+// dates — so a Monday deal shows Mondays, a Tuesday deal shows Tuesdays — because
+// each cell is one real dated row of the series. Tap a date to pause it (yellow),
+// tap again to turn it back on (teal); drag across several to paint them in one
+// go. An unpaused date is live everywhere automatically — the Deals page, the bar
+// menu and the printed/poster artwork all read the same rows. "Pause all upcoming"
+// is the old whole-deal pause; "Turn all on" clears it.
+function PauseSchedule({
+  deal,
+  series,
+  onChanged,
+}: {
+  deal: DbEvent;
+  series: DbEvent[];
+  onChanged: () => void;
+}) {
+  const rows = useMemo(() => {
+    const today = todayIso();
+    return series
+      .filter((e) => e.event_date >= today)
+      .sort((a, b) => a.event_date.localeCompare(b.event_date));
+  }, [series]);
+
+  // Pending (unsaved) paused state, keyed by row id. Falls back to the row's
+  // saved value until the founder touches it.
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const eff = useCallback(
+    (r: DbEvent) => overrides[r.id] ?? !!r.paused,
+    [overrides],
+  );
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  // Drag-to-paint. pointerdown on a cell sets the paint value to the OPPOSITE of
+  // that cell, then every cell the finger/mouse crosses takes the same value.
+  const paint = useRef<{ on: boolean; value: boolean }>({ on: false, value: false });
+  useEffect(() => {
+    const stop = () => {
+      paint.current.on = false;
+    };
+    window.addEventListener("pointerup", stop);
+    return () => window.removeEventListener("pointerup", stop);
+  }, []);
+
+  function setOne(r: DbEvent, value: boolean) {
+    setOverrides((o) => ({ ...o, [r.id]: value }));
+  }
+  function startPaint(r: DbEvent, e: React.PointerEvent) {
+    // On touch/pen the browser implicitly captures the pointer to this button,
+    // which would stop pointerenter firing on the cells we drag across. Release
+    // it so a finger-drag paints the whole run.
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId))
+        e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* no capture to release */
+    }
+    const value = !eff(r);
+    paint.current = { on: true, value };
+    setOne(r, value);
+  }
+  function enterPaint(r: DbEvent) {
+    if (paint.current.on) setOne(r, paint.current.value);
+  }
+
+  function setAll(value: boolean) {
+    const o: Record<string, boolean> = {};
+    for (const r of rows) o[r.id] = value;
+    setOverrides(o);
+  }
+
+  const changed = rows.filter((r) => (overrides[r.id] ?? !!r.paused) !== !!r.paused);
+  const pausedNow = rows.filter(eff).length;
+
+  async function apply() {
+    if (!changed.length) return;
+    setBusy(true);
+    setErr("");
+    try {
+      for (const r of changed) await updateEvent(r.id, { paused: overrides[r.id] });
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't save the pause dates.");
+      setBusy(false);
+    }
+  }
+
+  if (rows.length === 0) {
+    return (
+      <div className="rounded-xl border border-cream/12 bg-ink/30 p-4">
+        <p className="text-[11px] font-bold uppercase tracking-widest text-cream/55">
+          Pause dates
+        </p>
+        <p className="mt-2 text-sm text-cream/55">
+          This deal has no upcoming dates to pause. Add dates with{" "}
+          <strong>Top up dates</strong> in the scheduling section above, then come
+          back here to switch individual ones off.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-cream/12 bg-ink/30 p-4">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-bold uppercase tracking-widest text-cream/55">
+          Pause dates
+        </p>
+        <span className="text-[11px] text-cream/50">
+          {pausedNow === 0
+            ? `On every upcoming date (${rows.length})`
+            : pausedNow === rows.length
+              ? `Paused on all ${rows.length} upcoming dates`
+              : `Paused on ${pausedNow} of ${rows.length}`}
+        </span>
+      </div>
+      <p className="mb-3 text-[11px] leading-relaxed text-cream/45">
+        Tap a date to turn it <span className="text-plonkYellow">off</span>, tap
+        again to turn it back <span className="text-plonkTeal">on</span> — or drag
+        across several. Every date left on shows on the website and its poster
+        automatically; the ones you pause just drop out for that day.
+      </p>
+
+      <div
+        className="grid select-none grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4"
+        style={{ touchAction: "none" }}
+      >
+        {rows.map((r) => {
+          const off = eff(r);
+          return (
+            <button
+              key={r.id}
+              type="button"
+              onPointerDown={(e) => startPaint(r, e)}
+              onPointerEnter={() => enterPaint(r)}
+              className={`rounded-lg border px-2 py-2 text-left text-sm font-semibold transition ${
+                off
+                  ? "border-plonkYellow/60 bg-plonkYellow/15 text-plonkYellow line-through decoration-plonkYellow/60"
+                  : "border-plonkTeal/40 bg-plonkTeal/10 text-cream hover:border-plonkTeal/70"
+              }`}
+              title={off ? "Paused — tap to turn back on" : "On — tap to pause this date"}
+            >
+              <span className="flex items-center justify-between gap-1">
+                <span>{fmtDealDate(r.event_date)}</span>
+                <span className="text-[11px]">{off ? "⏸" : "●"}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {err && (
+        <p className="mt-3 text-[11px] font-semibold text-red-300">{err}</p>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !changed.length}
+          onClick={apply}
+          className="rounded-full bg-plonkTeal px-5 py-2 text-xs font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
+        >
+          {busy ? "Saving…" : changed.length ? `Save ${changed.length} change${changed.length === 1 ? "" : "s"}` : "No changes"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setAll(true)}
+          className="rounded-full border border-plonkYellow/60 px-4 py-2 text-xs font-bold uppercase tracking-wider text-plonkYellow transition hover:bg-plonkYellow/10 disabled:opacity-40"
+          title="Long-term pause — switch every upcoming date off"
+        >
+          ⏸ Pause all upcoming
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setAll(false)}
+          className="rounded-full border border-cream/25 px-4 py-2 text-xs font-bold uppercase tracking-wider text-cream/85 transition hover:bg-cream/5 disabled:opacity-40"
+          title="Switch every upcoming date back on"
+        >
+          Turn all on
+        </button>
+        {changed.length > 0 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setOverrides({})}
+            className="text-xs font-bold uppercase tracking-wider text-cream/45 hover:text-cream/80 disabled:opacity-40"
+          >
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -391,9 +608,11 @@ function DealForm({
   const [posterWarn, setPosterWarn] = useState("");
 
   // The dated rows this deal spans (so an edit updates every instance).
-  const seriesIds = deal
-    ? allDeals.filter((e) => rootIdOf(e) === rootIdOf(deal)).map((e) => e.id)
+  const seriesRows = deal
+    ? allDeals.filter((e) => rootIdOf(e) === rootIdOf(deal))
     : [];
+  const seriesIds = seriesRows.map((e) => e.id);
+  const stats = pauseStats(seriesRows);
 
   function baseFields(): Omit<
     NewEvent,
@@ -546,39 +765,6 @@ function DealForm({
     }
   }
 
-  const isPaused = !!deal?.paused;
-
-  // Pause / resume the WHOLE deal (every dated row). Pausing keeps all the rows
-  // and dates — it just flips `paused` so every public surface skips them
-  // (/events calendar, /deals page, the /bar menu, the homepage scrollers).
-  // Resuming flips it back and the deal returns exactly as it was.
-  async function togglePause() {
-    if (!deal) return;
-    const pausing = !isPaused;
-    const n = seriesIds.length;
-    const ok = await confirmDialog(
-      pausing
-        ? `Pause “${deal.name}”${n > 1 ? ` across all ${n} dates` : ""}?\n\nIt stays saved with all its dates, but comes OFF the website — the events calendar, the Deals page and the bar menu — until you resume it. Nothing is deleted.`
-        : `Resume “${deal.name}”${n > 1 ? ` across all ${n} dates` : ""}?\n\nIt goes back on the website exactly as it was.`,
-    );
-    if (!ok) return;
-    setBusy(true);
-    setErr("");
-    try {
-      for (const id of seriesIds) await updateEvent(id, { paused: pausing });
-      onDone();
-    } catch (e) {
-      setErr(
-        e instanceof Error
-          ? e.message
-          : pausing
-            ? "Couldn't pause the deal."
-            : "Couldn't resume the deal.",
-      );
-      setBusy(false);
-    }
-  }
-
   async function remove() {
     if (!deal) return;
     if (
@@ -605,9 +791,9 @@ function DealForm({
       <div className="flex items-center justify-between gap-3">
         <h3 className="flex flex-wrap items-center gap-2 font-display text-xl">
           {editing ? `Edit deal — ${deal!.name}` : "Add deal"}
-          {isPaused && (
+          {editing && stats.paused > 0 && (
             <span className="rounded-full border border-plonkYellow/60 bg-plonkYellow/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-plonkYellow">
-              ⏸ Paused
+              {stats.allPaused ? "⏸ Paused" : `⏸ ${stats.paused} date${stats.paused === 1 ? "" : "s"} off`}
             </span>
           )}
         </h3>
@@ -620,12 +806,23 @@ function DealForm({
         </button>
       </div>
 
-      {isPaused && (
+      {editing && stats.paused > 0 && (
         <div className="rounded-xl border border-plonkYellow/40 bg-plonkYellow/10 p-3 text-sm text-plonkYellow/90">
-          This deal is <strong>paused</strong> — it&apos;s hidden from the website
-          (events calendar, Deals page and bar menu) but all{" "}
-          {seriesIds.length > 1 ? `${seriesIds.length} dates are` : "its data is"}{" "}
-          still here. Press <strong>Resume deal</strong> below to put it back on.
+          {stats.allPaused ? (
+            <>
+              This deal is <strong>fully paused</strong> — every upcoming date is
+              off, so it&apos;s hidden from the website (events calendar, Deals page
+              and bar menu). Nothing is deleted — turn dates back on in{" "}
+              <strong>Pause dates</strong> below.
+            </>
+          ) : (
+            <>
+              This deal is paused on <strong>{stats.paused}</strong> of its{" "}
+              {stats.upcoming} upcoming dates. Those days drop off the website and
+              the poster; every other date runs as normal. Change which in{" "}
+              <strong>Pause dates</strong> below.
+            </>
+          )}
         </div>
       )}
 
@@ -844,6 +1041,10 @@ function DealForm({
         />
       </div>
 
+      {editing && deal && (
+        <PauseSchedule deal={deal} series={seriesRows} onChanged={onDone} />
+      )}
+
       <div className="flex flex-wrap items-center gap-3 border-t border-cream/10 pt-4">
         <button
           type="button"
@@ -861,26 +1062,6 @@ function DealForm({
         >
           Cancel
         </button>
-        {editing &&
-          (isPaused ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={togglePause}
-              className="rounded-full bg-plonkTeal px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
-            >
-              ▶ Resume deal
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={togglePause}
-              className="rounded-full border border-plonkYellow/60 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-plonkYellow transition hover:bg-plonkYellow/10 disabled:opacity-40"
-            >
-              ⏸ Pause deal
-            </button>
-          ))}
         {editing && (
           <button
             type="button"
