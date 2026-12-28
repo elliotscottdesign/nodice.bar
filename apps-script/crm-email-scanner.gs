@@ -176,9 +176,13 @@ function buildThreadItems_(threads) {
     var msgs = threads[t].getMessages();
     if (msgs.length < 2) continue; // a lone email is a new enquiry (scanInbox)
     var threadMsgIds = [];
-    for (var k = 0; k < msgs.length; k++) threadMsgIds.push(msgs[k].getId());
+    for (var k = 0; k < msgs.length; k++) {
+      if (msgs[k].isDraft()) continue; // drafts are not real messages — skip
+      threadMsgIds.push(msgs[k].getId());
+    }
     for (var m = 0; m < msgs.length; m++) {
       var msg = msgs[m];
+      if (msg.isDraft()) continue; // never log Gmail drafts (unsent auto-saves)
       var when = msg.getDate();
       if (!when) continue;
       var from = parseEmail_(msg.getFrom());

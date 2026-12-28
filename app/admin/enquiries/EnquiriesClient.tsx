@@ -3429,13 +3429,13 @@ function EnquiryDrawer({
           <button
             type="button"
             onClick={() => setFulfilOpen((v) => !v)}
-            className="flex w-full items-center gap-2"
+            className="flex w-full items-center gap-2 rounded-lg border border-plonkTeal/40 bg-plonkTeal/5 px-4 py-2.5 text-plonkTeal transition hover:bg-plonkTeal/15"
           >
-            <span className="h-2 w-2 rounded-full bg-plonkTeal" />
+            <span className="h-2 w-2 shrink-0 rounded-full bg-plonkTeal" />
             <span className="text-[11px] font-bold uppercase tracking-widest text-plonkTeal">
               Booking & fulfilment
             </span>
-            <span className="h-px flex-1 bg-plonkTeal/25" />
+            <span className="flex-1" />
             <span className="text-[10px] font-bold uppercase tracking-wider text-plonkTeal/70">
               {fulfilOpen ? "Hide" : "Open"}
             </span>
