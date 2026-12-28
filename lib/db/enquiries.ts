@@ -772,6 +772,26 @@ export async function loadPoolPriceWindows(): Promise<PoolPriceWindow[]> {
   return (data as PoolPriceWindow[]) || [];
 }
 
+// Golf / token add-on unit prices (pence) from booking_addon_rates. Fails open
+// to the till rates (golf £7/round, token pack £4) if the config can't be read.
+export async function loadAddonRates(): Promise<{ golf: number; token: number }> {
+  let golf = 700;
+  let token = 400;
+  try {
+    const { data } = await supabase()
+      .from("booking_addon_rates")
+      .select("id,unit_pence")
+      .in("id", ["golf", "token_pack"]);
+    for (const r of (data ?? []) as { id: string; unit_pence: number }[]) {
+      if (r.id === "golf" && r.unit_pence > 0) golf = r.unit_pence;
+      if (r.id === "token_pack" && r.unit_pence > 0) token = r.unit_pence;
+    }
+  } catch {
+    /* fall open to defaults */
+  }
+  return { golf, token };
+}
+
 export function estimatePoolPence(
   windows: PoolPriceWindow[],
   dateIso: string,
