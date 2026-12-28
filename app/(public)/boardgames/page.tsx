@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import PageHero from "@/components/PageHero";
+import { qrMatrix } from "@/lib/poster/qr";
 import { useContent } from "@/lib/content";
 import {
   BOARD_GAMES,
@@ -145,10 +147,86 @@ export default function BoardGamesPage() {
         sliderKey="hero.boardgames"
       />
 
+      <ChessClockCard />
+
       <RulesHelper game={game} setGame={setGame} questionRef={questionRef} />
 
       <GamesMap onAsk={askAbout} />
     </main>
+  );
+}
+
+// A scannable QR for the chess clock, drawn from the site's own encoder (no
+// npm dependency, works in the static export).
+function QrSvg({ text, size = 128 }: { text: string; size?: number }) {
+  const matrix = useMemo(() => qrMatrix(text), [text]);
+  const n = matrix.length;
+  const quiet = 2;
+  const dim = n + quiet * 2;
+  return (
+    <svg
+      viewBox={`0 0 ${dim} ${dim}`}
+      width={size}
+      height={size}
+      style={{ background: "#fff", borderRadius: 10, display: "block" }}
+      role="img"
+      aria-label="QR code to the chess clock"
+    >
+      {matrix.map((row, y) =>
+        row.map((on, x) =>
+          on ? (
+            <rect
+              key={`${x}-${y}`}
+              x={x + quiet}
+              y={y + quiet}
+              width={1.02}
+              height={1.02}
+              fill="#000"
+            />
+          ) : null,
+        ),
+      )}
+    </svg>
+  );
+}
+
+// The chess clock sits by the board — a phone split top/bottom, each player taps
+// their half when they've moved. Linked here and scannable so a table can open
+// it straight away. (/chess-clock — founder 28 Dec 2026.)
+function ChessClockCard() {
+  const url = "https://nodice.bar/chess-clock";
+  return (
+    <section className="px-5 pt-2 sm:px-6">
+      <div className="mx-auto max-w-5xl">
+        <div className="flex flex-col items-center gap-5 rounded-2xl border border-cream/15 bg-white/5 p-5 sm:flex-row sm:p-6">
+          <div className="min-w-0 flex-1 text-center sm:text-left">
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-plonkTeal">
+              Free to use · sits by the board
+            </p>
+            <h2 className="mt-1 font-display text-3xl sm:text-4xl">
+              ♟ Chess clock
+            </h2>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-cream/70">
+              Stand the phone beside the board. Pick how long the game is — each
+              player taps their own half when they finish a move. Pause any time,
+              and snap a photo of the board to pick the game up again later.
+            </p>
+            <Link
+              href="/chess-clock"
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-plonkTeal px-6 py-3 text-sm font-bold uppercase tracking-wider text-ink transition hover:brightness-110"
+            >
+              Open the chess clock →
+            </Link>
+          </div>
+          <div className="flex shrink-0 flex-col items-center gap-1">
+            <QrSvg text={url} size={128} />
+            <span className="text-[10px] uppercase tracking-wider text-cream/45">
+              Scan to open
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
