@@ -394,6 +394,105 @@ function CardTagPicker({
   );
 }
 
+// A compact click-to-open dropdown menu, used for the enquiry Stage + Actions
+// controls pinned to the top-left of the drawer (replacing the two full-width
+// coloured button bars). Closes on outside click or Escape.
+function MenuDropdown({
+  label,
+  btnClassName,
+  align = "left",
+  width = "w-52",
+  children,
+}: {
+  label: ReactNode;
+  btnClassName: string;
+  align?: "left" | "right";
+  width?: string;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (ev: MouseEvent) => {
+      if (ref.current && !ref.current.contains(ev.target as Node)) setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={btnClassName}
+      >
+        {label}
+        <span
+          className={`ml-1.5 inline-block text-[9px] opacity-70 transition-transform ${open ? "rotate-180" : ""}`}
+        >
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div
+          className={`absolute top-full z-50 mt-1 flex max-h-80 ${width} flex-col overflow-auto rounded-lg border border-cream/15 bg-ink p-1 shadow-xl ${
+            align === "right" ? "right-0" : "left-0"
+          }`}
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuItem({
+  onClick,
+  active,
+  className = "",
+  children,
+}: {
+  onClick: () => void;
+  active?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex items-center justify-between gap-3 whitespace-nowrap rounded px-2.5 py-1.5 text-left text-[11px] font-bold uppercase tracking-wider transition ${
+        active
+          ? "bg-plonkTeal/15 text-plonkTeal"
+          : `text-cream/75 hover:bg-cream/10 hover:text-cream ${className}`
+      }`}
+    >
+      <span className="flex items-center gap-2">{children}</span>
+      {active && <span className="text-plonkTeal">✓</span>}
+    </button>
+  );
+}
+
+function MenuLabel({ children }: { children: ReactNode }) {
+  return (
+    <div className="px-2.5 pb-1 pt-2 text-[9px] font-bold uppercase tracking-[0.2em] text-cream/35">
+      {children}
+    </div>
+  );
+}
+
+function MenuDivider() {
+  return <div className="my-1 h-px bg-cream/10" />;
+}
+
 function escapeText(s: string): string {
   return (s || "").replace(/[&<>]/g, (c) =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;",
@@ -3050,117 +3149,126 @@ function EnquiryDrawer({
           </button>
         </div>
 
-        {/* Stage mover — one segmented control, translucent colour-coded to match
-            the action bar (founder, 27 Dec): NEW blue · PENCILLED amber · CONFIRMED
-            green · LOST red · CHASE orange · TAG violet. The enquiry's current
-            stage is a stronger tint + ring. Chase opens the follow-up panel;
-            Tag re-files the enquiry (same categories as the card). */}
-        <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
-          {STATUS_ORDER.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => onMove(enquiry.id, st)}
-              className={`flex-1 border-r border-white/10 px-2 py-2 transition ${
-                enquiry.status === st ? STATUS_SEG_ON[st] : STATUS_SEG_BASE[st]
-              }`}
-            >
-              {STATUS_LABEL[st]}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => setChaseOpen((v) => !v)}
-            className={`flex-1 border-r border-white/10 px-2 py-2 transition ${
-              chaseOpen || enquiry.followup_at
-                ? "bg-orange-500/35 text-orange-200 ring-1 ring-inset ring-orange-400/60"
-                : "bg-orange-500/20 text-orange-300 hover:bg-orange-500/30"
-            }`}
-            title="Follow-up date, pipeline and type"
+        {/* Stage + Actions — two compact dropdowns pinned to the top-left
+            (founder, 28 Dec), replacing the two full-width coloured button bars.
+            The Stage button shows the current stage colour-coded; its menu sets
+            the stage, opens Chase, or re-files the tag. Actions holds the notes /
+            invite panels and Save / Archive / Delete. */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <MenuDropdown
+            width="w-52"
+            label={<span>{STATUS_LABEL[enquiry.status]}</span>}
+            btnClassName={`flex items-center rounded-full px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider transition ${STATUS_SEG_ON[enquiry.status]}`}
           >
-            ⚑ {enquiry.followup_at ? "Chase ·" : "Chase"}
-            <span
-              className={`ml-0.5 inline-block transition-transform ${chaseOpen ? "rotate-90" : ""}`}
-            >
-              ▸
-            </span>
-          </button>
-          <CardTagPicker
-            value={enquiry.enquiry_type}
-            onPick={(ty) => onSavedField({ enquiry_type: ty })}
-            segment
-          />
-        </div>
-
-        {/* Action bar — moved up under the stage control, colour-coded with
-            translucent segments (founder, 16 Dec; translucent 27 Dec). Notes /
-            + Note / Invite expand a panel below; Save / Archive / Delete act. */}
-        <div className="mb-4 flex w-full overflow-hidden rounded-full text-[11px] font-bold uppercase tracking-wider">
-          {(() => {
-            const n = toBullets(notes).length;
-            const tab = (
-              key: "notes" | "note" | "invite",
-              label: string,
-              base: string,
-              open: string,
-            ) => (
-              <button
-                type="button"
-                onClick={() => setBottomPanel((p) => (p === key ? null : key))}
-                className={`flex-1 border-r border-white/10 px-2 py-2 transition ${
-                  bottomPanel === key ? open : base
-                }`}
-              >
-                {label}
-              </button>
-            );
-            return (
+            {(close) => (
               <>
-                {tab(
-                  "notes",
-                  n ? `Notes · ${n}` : "Notes",
-                  "bg-slate-500/20 text-slate-200 hover:bg-slate-500/30",
-                  "bg-slate-500/35 text-white ring-1 ring-inset ring-white/40",
-                )}
-                {tab(
-                  "note",
-                  "+ Note",
-                  "bg-sky-500/20 text-sky-300 hover:bg-sky-500/30",
-                  "bg-sky-500/35 text-sky-200 ring-1 ring-inset ring-sky-400/60",
-                )}
-                {tab(
-                  "invite",
-                  "Invite",
-                  "bg-violet-500/20 text-violet-300 hover:bg-violet-500/30",
-                  "bg-violet-500/35 text-violet-200 ring-1 ring-inset ring-violet-400/60",
-                )}
-                <button
-                  type="button"
-                  onClick={onSave}
-                  title="Save for later — keeps the email in Gmail, clears it from the list"
-                  className="flex-1 border-r border-white/10 bg-emerald-500/20 px-2 py-2 text-emerald-300 transition hover:bg-emerald-500/30"
+                <MenuLabel>Stage</MenuLabel>
+                {STATUS_ORDER.map((st) => (
+                  <MenuItem
+                    key={st}
+                    active={enquiry.status === st}
+                    onClick={() => {
+                      if (enquiry.status !== st) onMove(enquiry.id, st);
+                      close();
+                    }}
+                  >
+                    {STATUS_LABEL[st]}
+                  </MenuItem>
+                ))}
+                <MenuDivider />
+                <MenuItem
+                  active={!!enquiry.followup_at}
+                  onClick={() => {
+                    setChaseOpen(true);
+                    close();
+                  }}
                 >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  onClick={onArchive}
-                  title="Archive — hide as not relevant and clear it out of the Gmail inbox"
-                  className="flex-1 border-r border-white/10 bg-amber-400/20 px-2 py-2 text-amber-300 transition hover:bg-amber-400/30"
-                >
-                  Archive
-                </button>
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  title="Delete — remove from the CRM, archive the email out of Gmail"
-                  className="flex-1 bg-red-500/20 px-2 py-2 text-red-300 transition hover:bg-red-500/30"
-                >
-                  Delete
-                </button>
+                  <span className="text-orange-300">⚑</span>
+                  {enquiry.followup_at ? "Chase (set)" : "Chase / follow-up"}
+                </MenuItem>
+                <MenuDivider />
+                <MenuLabel>Tag</MenuLabel>
+                {CARD_CATEGORIES.map((c) => (
+                  <MenuItem
+                    key={c.value}
+                    active={(enquiry.enquiry_type || "other") === c.value}
+                    onClick={() => {
+                      onSavedField({ enquiry_type: c.value });
+                      close();
+                    }}
+                  >
+                    {c.label}
+                  </MenuItem>
+                ))}
               </>
-            );
-          })()}
+            )}
+          </MenuDropdown>
+
+          <MenuDropdown
+            width="w-48"
+            label={<span>Actions</span>}
+            btnClassName="flex items-center rounded-full border border-cream/20 bg-cream/5 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cream/80 transition hover:bg-cream/10"
+          >
+            {(close) => {
+              const n = toBullets(notes).length;
+              return (
+                <>
+                  <MenuItem
+                    active={bottomPanel === "notes"}
+                    onClick={() => {
+                      setBottomPanel((p) => (p === "notes" ? null : "notes"));
+                      close();
+                    }}
+                  >
+                    📝 {n ? `Notes · ${n}` : "Notes"}
+                  </MenuItem>
+                  <MenuItem
+                    active={bottomPanel === "note"}
+                    onClick={() => {
+                      setBottomPanel("note");
+                      close();
+                    }}
+                  >
+                    ➕ Add note
+                  </MenuItem>
+                  <MenuItem
+                    active={bottomPanel === "invite"}
+                    onClick={() => {
+                      setBottomPanel("invite");
+                      close();
+                    }}
+                  >
+                    ✉️ Invite
+                  </MenuItem>
+                  <MenuDivider />
+                  <MenuItem
+                    onClick={() => {
+                      onSave();
+                      close();
+                    }}
+                  >
+                    <span className="text-emerald-300">🔖 Save for later</span>
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      onArchive();
+                      close();
+                    }}
+                  >
+                    <span className="text-amber-300">🗄 Archive</span>
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      onDelete();
+                      close();
+                    }}
+                  >
+                    <span className="text-red-300">🗑 Delete</span>
+                  </MenuItem>
+                </>
+              );
+            }}
+          </MenuDropdown>
         </div>
 
         {bottomPanel === "notes" && (
