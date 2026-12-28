@@ -134,6 +134,26 @@ function classifyType(text: string): string {
   return "other";
 }
 
+// Turn a raw inbound email body into a clean booking note: drop bare greeting
+// lines, un-wrap the email's hard line breaks within a paragraph, and keep one
+// point per paragraph so it reads as the actual request — not a column of
+// broken half-sentences, and not the "From email to …"/"Subject: …" plumbing
+// that already sits at the top of the enquiry and in the conversation thread.
+function cleanBookingNote(raw: string): string {
+  const greet =
+    /^(hi|hello|hey|hiya|good\s+(morning|afternoon|evening)|dear)\b[\s!,.–-]*$/i;
+  const text = (raw || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[^\S\n]+/g, " ") // collapse runs of spaces/tabs, keep newlines
+    .replace(/([^\n])\n(?!\n)/g, "$1 "); // un-wrap single line breaks
+  return text
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p && !greet.test(p))
+    .join("\n")
+    .slice(0, 600);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
@@ -198,17 +218,14 @@ Deno.serve(async (req) => {
   const fromName = (b.from_name ?? "").trim().slice(0, 200);
   const subject = (b.subject ?? "").trim().slice(0, 300);
   const body = (b.body ?? "").trim().slice(0, 8000);
-  const inbox = (b.source_inbox ?? "").trim().slice(0, 120);
 
-  // Short notes snippet on the enquiry; full email goes on the thread.
-  const snippet = body.slice(0, 280);
-  const notes = [
-    inbox ? `From email to ${inbox}` : "From email",
-    subject ? `Subject: ${subject}` : "",
-    snippet,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  // Booking notes = ONLY the useful request, not email plumbing. The sender,
+  // subject and full email already live at the top of the enquiry and in the
+  // conversation thread, so we don't repeat them here. We drop the "From email
+  // to …"/"Subject: …" lines, strip a bare greeting, and un-wrap the email's
+  // hard line breaks so the note reads as the actual request (one point per
+  // paragraph), not a column of broken half-sentences.
+  const notes = cleanBookingNote(body);
 
   // ── Thread grouping ──────────────────────────────────────────────────
   // A reply landing in an existing email thread (e.g. "Re: Staff party 21st
