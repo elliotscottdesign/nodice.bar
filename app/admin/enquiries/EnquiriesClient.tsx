@@ -2962,6 +2962,7 @@ function EnquiryDrawer({
   const [composeOpen, setComposeOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const [avail, setAvail] = useState<DayAvailability | null>(null);
+  const [availOpen, setAvailOpen] = useState(false);
   const [fuDate, setFuDate] = useState(
     enquiry.followup_at ? enquiry.followup_at.slice(0, 10) : "",
   );
@@ -3450,26 +3451,93 @@ function EnquiryDrawer({
             {/* Calendar availability for the requested date */}
             {enquiry.requested_date && avail && (
               <div
-                className={`mb-3 rounded-lg border px-3 py-2 text-xs ${
+                className={`mb-3 rounded-lg border text-xs ${
                   avail.busy
                     ? "border-plonkYellow/40 bg-plonkYellow/10"
                     : "border-plonkTeal/40 bg-plonkTeal/10"
                 }`}
               >
-                <div className="font-bold uppercase tracking-wider">
-                  {avail.busy
-                    ? "⚠ That date's getting busy"
-                    : "✓ That date looks free"}
-                </div>
-                <div className="mt-1 text-cream/70">
-                  {avail.tableCount
-                    ? `${avail.tableCount} table booking${avail.tableCount > 1 ? "s" : ""} (${avail.tableCovers} covers)`
-                    : "No table bookings"}
-                  {avail.poolCount ? ` · ${avail.poolCount} pool` : ""}
-                  {avail.events.length
-                    ? ` · On: ${avail.events.slice(0, 3).join(", ")}`
-                    : ""}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAvailOpen((o) => !o)}
+                  aria-expanded={availOpen}
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-bold uppercase tracking-wider">
+                      {avail.busy
+                        ? "⚠ That date's getting busy"
+                        : "✓ That date looks free"}
+                    </span>
+                    <span className="mt-1 block text-cream/70">
+                      {avail.tableCount
+                        ? `${avail.tableCount} table booking${avail.tableCount > 1 ? "s" : ""} (${avail.tableCovers} covers)`
+                        : "No table bookings"}
+                      {avail.poolCount ? ` · ${avail.poolCount} pool` : ""}
+                      {avail.events.length
+                        ? ` · On: ${avail.events.slice(0, 3).join(", ")}`
+                        : ""}
+                    </span>
+                  </span>
+                  {(avail.bookings.length > 0 || avail.events.length > 0) && (
+                    <span className="shrink-0 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-cream/50">
+                      {availOpen ? "Hide ▾" : "View ▸"}
+                    </span>
+                  )}
+                </button>
+                {availOpen &&
+                  (avail.bookings.length > 0 || avail.events.length > 0) && (
+                    <div className="border-t border-cream/10 px-3 py-2">
+                      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-cream/50">
+                        Everything on{" "}
+                        {new Date(
+                          enquiry.requested_date + "T00:00:00",
+                        ).toLocaleDateString("en-GB", {
+                          weekday: "short",
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </p>
+                      {avail.events.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1">
+                          {avail.events.map((e, i) => (
+                            <span
+                              key={i}
+                              className="rounded-full bg-cream/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cream/70"
+                            >
+                              {e}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {avail.bookings.length > 0 ? (
+                        <ul className="space-y-1">
+                          {avail.bookings.map((b) => (
+                            <li
+                              key={b.id}
+                              className="flex items-baseline gap-2 text-[11px] text-cream/80"
+                            >
+                              <span className="w-10 shrink-0 tabular-nums text-cream/50">
+                                {b.start_time ? b.start_time.slice(0, 5) : "—"}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate">
+                                {b.name}
+                              </span>
+                              <span className="shrink-0 text-cream/55">
+                                {b.kind === "pool"
+                                  ? "Pool"
+                                  : `${b.party_size} cover${b.party_size === 1 ? "" : "s"}`}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-[11px] text-cream/50">
+                          No table or pool bookings yet.
+                        </p>
+                      )}
+                    </div>
+                  )}
               </div>
             )}
 

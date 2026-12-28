@@ -1,7 +1,25 @@
 {
-  "generated_at": "2026-09-22T15:45:21.661Z",
-  "count": 10,
+  "generated_at": "2026-12-28T00:29:46.061Z",
+  "count": 15,
   "images": [
+    {
+      "path": "/bingo-header.jpg",
+      "size": 77946,
+      "folder": "root",
+      "filename": "bingo-header.jpg"
+    },
+    {
+      "path": "/board-games-rules-qr.png",
+      "size": 74647,
+      "folder": "root",
+      "filename": "board-games-rules-qr.png"
+    },
+    {
+      "path": "/cyprus-grill-logo.png",
+      "size": 123952,
+      "folder": "root",
+      "filename": "cyprus-grill-logo.png"
+    },
     {
       "path": "/images/London-Evening-Standard-logo.jpg",
       "size": 7583,
@@ -39,6 +57,12 @@
       "filename": "timeput_logo_2-1.png"
     },
     {
+      "path": "/nodice-admin-icon.svg",
+      "size": 1197,
+      "folder": "root",
+      "filename": "nodice-admin-icon.svg"
+    },
+    {
       "path": "/nodice-logo.png",
       "size": 112231,
       "folder": "root",
@@ -49,6 +73,12 @@
       "size": 24551,
       "folder": "root",
       "filename": "nodice-wordmark.png"
+    },
+    {
+      "path": "/nye-disco-dice.png",
+      "size": 11520,
+      "folder": "root",
+      "filename": "nye-disco-dice.png"
     },
     {
       "path": "/onaroll-logo.png",

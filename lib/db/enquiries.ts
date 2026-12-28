@@ -201,6 +201,14 @@ export const STATUS_ORDER: EnquiryStatus[] = [
 // ---- Calendar availability check ----
 // What's already on a given date, so the office (and later the AI) can answer
 // "is that date free?" at a glance. Reads table/pool reservations + events.
+export type DayBooking = {
+  id: string;
+  name: string;
+  kind: string;
+  party_size: number;
+  start_time: string | null;
+};
+
 export type DayAvailability = {
   date: string;
   tableCount: number;
@@ -208,6 +216,7 @@ export type DayAvailability = {
   poolCount: number;
   events: string[];
   busy: boolean;
+  bookings: DayBooking[];
 };
 
 export async function checkDateAvailability(
@@ -220,7 +229,7 @@ export async function checkDateAvailability(
   const [res, ev] = await Promise.all([
     db
       .from("bar_reservations")
-      .select("kind,party_size,status")
+      .select("id,kind,party_size,status,name,start_time")
       .gte("reservation_date", iso)
       .lt("reservation_date", nextIso),
     db
@@ -231,24 +240,39 @@ export async function checkDateAvailability(
   ]);
   const rows = (res.data ?? []).filter(
     (r: { status?: string }) => r.status !== "cancelled",
-  );
+  ) as {
+    id?: string;
+    kind?: string;
+    party_size?: number;
+    name?: string;
+    start_time?: string | null;
+  }[];
   let tableCount = 0,
     tableCovers = 0,
     poolCount = 0;
-  for (const r of rows as { kind?: string; party_size?: number }[]) {
+  for (const r of rows) {
     if (r.kind === "pool") poolCount++;
     else {
       tableCount++;
       tableCovers += r.party_size || 0;
     }
   }
+  const bookings: DayBooking[] = rows
+    .map((r) => ({
+      id: String(r.id ?? ""),
+      name: (r.name || "").trim() || "No name",
+      kind: r.kind || "table",
+      party_size: r.party_size || 0,
+      start_time: r.start_time ?? null,
+    }))
+    .sort((a, b) => (a.start_time || "").localeCompare(b.start_time || ""));
   const events = (ev.data ?? [])
     .filter((e: { paused?: boolean | null }) => !e.paused) // paused = not on
     .map((e: { name?: string }) => e.name || "")
     .filter(Boolean);
   // Rough load flag: a chunky table count/covers or a listed event = getting busy.
   const busy = tableCovers >= 40 || tableCount >= 6 || events.length > 0;
-  return { date: iso, tableCount, tableCovers, poolCount, events, busy };
+  return { date: iso, tableCount, tableCovers, poolCount, events, busy, bookings };
 }
 
 export type Shelf = "active" | "followup" | "archived" | "saved";
