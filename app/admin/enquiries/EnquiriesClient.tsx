@@ -3820,11 +3820,6 @@ function PartyPackageBuilder({
   const [flatBusy, setFlatBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  // Pre-priced add-ons: pool time (per 30 min, standard rate) + golf (per round).
-  const [poolWindows, setPoolWindows] = useState<PoolPriceWindow[]>([]);
-  const [golfUnit, setGolfUnit] = useState(700);
-  const [poolBlocks, setPoolBlocks] = useState(0); // number of 30-min blocks
-  const [golfRounds, setGolfRounds] = useState(0);
 
   useEffect(() => {
     if (open && sections === null) {
@@ -3833,26 +3828,6 @@ function PartyPackageBuilder({
         .catch(() => setSections({ food: [], drinks: [], entertainment: [] }));
     }
   }, [open, sections]);
-
-  useEffect(() => {
-    if (!open) return;
-    loadPoolPriceWindows()
-      .then(setPoolWindows)
-      .catch(() => {});
-    loadAddonRates()
-      .then((r) => setGolfUnit(r.golf))
-      .catch(() => {});
-  }, [open]);
-
-  const poolPer30 =
-    poolWindows.find((w) => w.is_default)?.price_per_30min_pence ??
-    poolWindows[0]?.price_per_30min_pence ??
-    600;
-  const fmtMins = (m: number) => {
-    const h = Math.floor(m / 60);
-    const mm = m % 60;
-    return [h ? `${h} hr` : "", mm ? `${mm} min` : ""].filter(Boolean).join(" ");
-  };
 
   const g = Math.max(0, Math.round(Number(guests) || 0));
   const money = (p: number) => `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
@@ -3880,20 +3855,6 @@ function PartyPackageBuilder({
         amount_pence: Math.round(p * 100),
         quantity: q,
       });
-  }
-  if (poolBlocks > 0) {
-    lineItems.push({
-      name: `Pool table — ${fmtMins(poolBlocks * 30)}`,
-      amount_pence: poolPer30,
-      quantity: poolBlocks,
-    });
-  }
-  if (golfRounds > 0) {
-    lineItems.push({
-      name: `Golf — ${golfRounds} round${golfRounds > 1 ? "s" : ""}`,
-      amount_pence: golfUnit,
-      quantity: golfRounds,
-    });
   }
   const totalPence = lineItems.reduce(
     (s, l) => s + l.amount_pence * l.quantity,
@@ -4085,75 +4046,6 @@ function PartyPackageBuilder({
             </>
           )}
 
-          {/* Pre-priced add-ons: pool time + golf (not per head) */}
-          <div className="space-y-1.5">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
-              🎱 Pool & 🏌️ Golf
-            </p>
-            {/* Pool time — stepped in 30-min blocks at the standard rate */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
-                Pool table{" "}
-                <span className="text-cream/45">
-                  {money(poolPer30)}/30 min
-                  {poolBlocks > 0 ? ` · ${money(poolPer30 * poolBlocks)}` : ""}
-                </span>
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setPoolBlocks((b) => Math.max(0, b - 1))}
-                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-                >
-                  −
-                </button>
-                <span className="w-16 text-center text-[12px] text-cream">
-                  {poolBlocks ? fmtMins(poolBlocks * 30) : "—"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPoolBlocks((b) => b + 1)}
-                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-            {/* Golf — stepped per round */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
-                Golf{" "}
-                <span className="text-cream/45">
-                  {money(golfUnit)}/round
-                  {golfRounds > 0 ? ` · ${money(golfUnit * golfRounds)}` : ""}
-                </span>
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setGolfRounds((r) => Math.max(0, r - 1))}
-                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-                >
-                  −
-                </button>
-                <span className="w-5 text-center text-sm text-cream">
-                  {golfRounds}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setGolfRounds((r) => r + 1)}
-                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-            <p className="text-[10px] text-cream/40">
-              Pool is estimated at the standard rate — the exact price is set
-              when you book the slot.
-            </p>
-          </div>
-
           {/* Custom rows — anything bespoke (separate golf/tokens, deposit, etc.) */}
           <div className="space-y-1.5">
             <p className="text-[10px] font-bold uppercase tracking-widest text-cream/45">
@@ -4294,6 +4186,197 @@ function PartyPackageBuilder({
             Makes one Stripe link and stamps it on this enquiry — then send it with
             “Send client email”. Overwrites any existing link on this enquiry.
           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Standalone pool-time + golf add-ons — pre-priced quick adds that build their
+// own combined Stripe link (sits outside the party-package maker, founder 28 Dec).
+function PoolGolfAddons({
+  enquiry,
+  onReload,
+}: {
+  enquiry: Enquiry;
+  onReload: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [poolWindows, setPoolWindows] = useState<PoolPriceWindow[]>([]);
+  const [golfUnit, setGolfUnit] = useState(700);
+  const [poolBlocks, setPoolBlocks] = useState(0); // number of 30-min blocks
+  const [golfRounds, setGolfRounds] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    loadPoolPriceWindows()
+      .then(setPoolWindows)
+      .catch(() => {});
+    loadAddonRates()
+      .then((r) => setGolfUnit(r.golf))
+      .catch(() => {});
+  }, [open]);
+
+  const money = (p: number) => `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
+  const fmtMins = (m: number) => {
+    const h = Math.floor(m / 60);
+    const mm = m % 60;
+    return [h ? `${h} hr` : "", mm ? `${mm} min` : ""].filter(Boolean).join(" ");
+  };
+  const poolPer30 =
+    poolWindows.find((w) => w.is_default)?.price_per_30min_pence ??
+    poolWindows[0]?.price_per_30min_pence ??
+    600;
+
+  const lineItems: PayLineItem[] = [];
+  if (poolBlocks > 0)
+    lineItems.push({
+      name: `Pool table — ${fmtMins(poolBlocks * 30)}`,
+      amount_pence: poolPer30,
+      quantity: poolBlocks,
+    });
+  if (golfRounds > 0)
+    lineItems.push({
+      name: `Golf — ${golfRounds} round${golfRounds > 1 ? "s" : ""}`,
+      amount_pence: golfUnit,
+      quantity: golfRounds,
+    });
+  const totalPence = lineItems.reduce(
+    (s, l) => s + l.amount_pence * l.quantity,
+    0,
+  );
+
+  async function createLink() {
+    if (!lineItems.length) {
+      setErr("Add some pool time or golf first.");
+      return;
+    }
+    if (totalPence < 100) {
+      setErr("Total must be at least £1.");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await createEnquiryPaymentLink(
+        enquiry.id,
+        totalPence,
+        "Pool & golf",
+        lineItems,
+      );
+      setMsg("Pay link ready — it's in the payment box above, to send.");
+      await onReload();
+    } catch (e) {
+      setErr(describe(e, "Couldn't create the pay link."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-plonkTeal/25 bg-plonkTeal/[0.04]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-3 py-2 text-left"
+      >
+        <span className="text-[11px] font-bold uppercase tracking-wider text-plonkTeal">
+          🎱 Add pool time / golf
+        </span>
+        <span className="text-[11px] text-cream/50">
+          {open ? "▾" : "▸"} pool · golf
+        </span>
+      </button>
+
+      {open && (
+        <div className="space-y-3 border-t border-plonkTeal/15 px-3 py-3">
+          {/* Pool time — stepped in 30-min blocks at the standard rate */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+              Pool table{" "}
+              <span className="text-cream/45">
+                {money(poolPer30)}/30 min
+                {poolBlocks > 0 ? ` · ${money(poolPer30 * poolBlocks)}` : ""}
+              </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPoolBlocks((b) => Math.max(0, b - 1))}
+                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+              >
+                −
+              </button>
+              <span className="w-16 text-center text-[12px] text-cream">
+                {poolBlocks ? fmtMins(poolBlocks * 30) : "—"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPoolBlocks((b) => b + 1)}
+                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+              >
+                +
+              </button>
+            </div>
+          </div>
+          {/* Golf — stepped per round */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+              Golf{" "}
+              <span className="text-cream/45">
+                {money(golfUnit)}/round
+                {golfRounds > 0 ? ` · ${money(golfUnit * golfRounds)}` : ""}
+              </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setGolfRounds((r) => Math.max(0, r - 1))}
+                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+              >
+                −
+              </button>
+              <span className="w-5 text-center text-sm text-cream">
+                {golfRounds}
+              </span>
+              <button
+                type="button"
+                onClick={() => setGolfRounds((r) => r + 1)}
+                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          {totalPence > 0 && (
+            <div className="flex items-center justify-between rounded-md border border-cream/10 bg-ink/60 px-2 py-1.5 text-[12px]">
+              <span className="font-bold uppercase tracking-wider text-cream/55">
+                Total
+              </span>
+              <span className="font-bold text-cream">{money(totalPence)}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={createLink}
+            disabled={busy || totalPence < 100}
+            className="w-full rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
+          >
+            {busy ? "Creating…" : "Create pay link"}
+          </button>
+
+          <p className="text-[10px] text-cream/40">
+            Pool is estimated at the standard rate — the exact price is set when
+            you book the slot.
+          </p>
+          {err && <p className="text-[11px] text-red-400">{err}</p>}
+          {msg && <p className="text-[11px] text-plonkTeal">{msg}</p>}
         </div>
       )}
     </div>
@@ -4572,6 +4655,11 @@ function FulfilmentSection({
               create the booking (founder, 15 Dec). */}
           <div className="mb-2">
             <PartyPackageBuilder enquiry={enquiry} onReload={onReload} />
+          </div>
+
+          {/* Pool time + golf — standalone pre-priced add-ons (own pay link) */}
+          <div className="mb-2">
+            <PoolGolfAddons enquiry={enquiry} onReload={onReload} />
           </div>
 
           {/* Add booking — writes a real reservation + (optional) pay link */}
