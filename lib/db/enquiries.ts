@@ -863,6 +863,18 @@ export async function createEnquiryBooking(
   return callEdge("enquiry-booking", { enquiry_id: enquiryId, ...b });
 }
 
+// Email the customer the No Dice confirmation + pay button for a pool/table
+// reservation — the same send-pool-confirmation Edge Function the bar-
+// reservations "Email the customer the pay link now" tick uses.
+export async function emailPoolConfirmation(
+  reservationId: string,
+): Promise<void> {
+  await callEdge("send-pool-confirmation", {
+    reservation_id: reservationId,
+    include_notes: false,
+  });
+}
+
 // Send a free-text reply to the client from the CRM. Emails them (from
 // info@nodice.bar) and logs it on the thread as an 'out' message.
 export async function sendEnquiryReply(

@@ -81,6 +81,7 @@ import {
   type PartyOption,
   type PartySections,
   createEnquiryBooking,
+  emailPoolConfirmation,
   loadPoolPriceWindows,
   loadAddonRates,
   estimatePoolPence,
@@ -4204,11 +4205,20 @@ function PoolGolfAddons({
   const [open, setOpen] = useState(false);
   const [poolWindows, setPoolWindows] = useState<PoolPriceWindow[]>([]);
   const [golfUnit, setGolfUnit] = useState(700);
-  const [poolBlocks, setPoolBlocks] = useState(0); // number of 30-min blocks
   const [golfRounds, setGolfRounds] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const [msg, setMsg] = useState("");
+  // Pool — a real booking (blocks the slot), same inputs as the bookings
+  // manager's "Add pool time": date, start time, length, locked fee + email.
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [poolDate, setPoolDate] = useState(enquiry.requested_date || todayIso);
+  const [poolTime, setPoolTime] = useState("19:00");
+  const [poolDuration, setPoolDuration] = useState("60");
+  const [poolEmail, setPoolEmail] = useState(false);
+  const [poolBusy, setPoolBusy] = useState(false);
+  const [poolErr, setPoolErr] = useState("");
+  const [poolMsg, setPoolMsg] = useState("");
+  const [golfBusy, setGolfBusy] = useState(false);
+  const [golfErr, setGolfErr] = useState("");
+  const [golfMsg, setGolfMsg] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -4221,59 +4231,84 @@ function PoolGolfAddons({
   }, [open]);
 
   const money = (p: number) => `£${(p / 100).toFixed(2).replace(/\.00$/, "")}`;
-  const fmtMins = (m: number) => {
-    const h = Math.floor(m / 60);
-    const mm = m % 60;
-    return [h ? `${h} hr` : "", mm ? `${mm} min` : ""].filter(Boolean).join(" ");
-  };
-  const poolPer30 =
-    poolWindows.find((w) => w.is_default)?.price_per_30min_pence ??
-    poolWindows[0]?.price_per_30min_pence ??
-    600;
+  const poolFieldCls =
+    "w-full rounded-md border border-cream/15 bg-ink/50 px-2.5 py-1.5 text-[13px] text-cream placeholder:text-cream/30 focus:border-blue-400/60 focus:outline-none";
 
-  const lineItems: PayLineItem[] = [];
-  if (poolBlocks > 0)
-    lineItems.push({
-      name: `Pool table — ${fmtMins(poolBlocks * 30)}`,
-      amount_pence: poolPer30,
-      quantity: poolBlocks,
-    });
-  if (golfRounds > 0)
-    lineItems.push({
-      name: `Golf — ${golfRounds} round${golfRounds > 1 ? "s" : ""}`,
-      amount_pence: golfUnit,
-      quantity: golfRounds,
-    });
-  const totalPence = lineItems.reduce(
-    (s, l) => s + l.amount_pence * l.quantity,
-    0,
-  );
+  const hasEmail = /\S+@\S+\.\S+/.test(enquiry.contact_email || "");
+  const poolMins = Math.max(15, Math.min(600, parseInt(poolDuration, 10) || 0));
+  // Fee is LOCKED to the config rate — recomputed from date/time/length,
+  // never hand-typed (no mis-key possible), exactly like the bookings manager.
+  const poolPence = estimatePoolPence(poolWindows, poolDate, poolTime, poolMins);
 
-  async function createLink() {
-    if (!lineItems.length) {
-      setErr("Add some pool time or golf first.");
+  async function submitPool() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(poolDate) || !/^\d{2}:\d{2}$/.test(poolTime)) {
+      setPoolErr("Pool needs a date and a start time (HH:MM).");
       return;
     }
-    if (totalPence < 100) {
-      setErr("Total must be at least £1.");
+    if (poolPence <= 0) {
+      setPoolErr("Couldn't price the pool slot — check the length.");
       return;
     }
-    setBusy(true);
-    setErr("");
-    setMsg("");
+    setPoolBusy(true);
+    setPoolErr("");
+    setPoolMsg("");
     try {
-      await createEnquiryPaymentLink(
-        enquiry.id,
-        totalPence,
-        "Pool & golf",
-        lineItems,
+      const r = await createEnquiryBooking(enquiry.id, {
+        kind: "pool",
+        reservation_date: poolDate,
+        start_time: poolTime,
+        duration_minutes: poolMins,
+        party_size: enquiry.party_size || 2,
+        amount_pence: poolPence,
+      });
+      let emailNote = "";
+      if (poolEmail && hasEmail && r.reservation_id) {
+        try {
+          await emailPoolConfirmation(r.reservation_id);
+          emailNote = " Pay link emailed to the customer.";
+        } catch (e) {
+          emailNote = ` (Email failed: ${describe(e, "try the reply box")}.)`;
+        }
+      }
+      setPoolMsg(
+        r.warning ||
+          `Pool booked${r.pay_url ? " + pay link ready in the payment box above" : ""}.${emailNote}`,
       );
-      setMsg("Pay link ready — it's in the payment box above, to send.");
       await onReload();
     } catch (e) {
-      setErr(describe(e, "Couldn't create the pay link."));
+      setPoolErr(describe(e, "Couldn't add the pool booking."));
     } finally {
-      setBusy(false);
+      setPoolBusy(false);
+    }
+  }
+
+  async function submitGolf() {
+    if (golfRounds < 1) {
+      setGolfErr("Add at least one golf round.");
+      return;
+    }
+    const totalPence = golfUnit * golfRounds;
+    if (totalPence < 100) {
+      setGolfErr("Total must be at least £1.");
+      return;
+    }
+    setGolfBusy(true);
+    setGolfErr("");
+    setGolfMsg("");
+    try {
+      await createEnquiryPaymentLink(enquiry.id, totalPence, "Golf", [
+        {
+          name: `Golf — ${golfRounds} round${golfRounds > 1 ? "s" : ""}`,
+          amount_pence: golfUnit,
+          quantity: golfRounds,
+        },
+      ]);
+      setGolfMsg("Golf pay link ready — it's in the payment box above, to send.");
+      await onReload();
+    } catch (e) {
+      setGolfErr(describe(e, "Couldn't create the golf pay link."));
+    } finally {
+      setGolfBusy(false);
     }
   }
 
@@ -4294,89 +4329,133 @@ function PoolGolfAddons({
 
       {open && (
         <div className="space-y-3 border-t border-plonkTeal/15 px-3 py-3">
-          {/* Pool time — stepped in 30-min blocks at the standard rate */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
-              Pool table{" "}
-              <span className="text-cream/45">
-                {money(poolPer30)}/30 min
-                {poolBlocks > 0 ? ` · ${money(poolPer30 * poolBlocks)}` : ""}
-              </span>
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPoolBlocks((b) => Math.max(0, b - 1))}
-                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-              >
-                −
-              </button>
-              <span className="w-16 text-center text-[12px] text-cream">
-                {poolBlocks ? fmtMins(poolBlocks * 30) : "—"}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPoolBlocks((b) => b + 1)}
-                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-              >
-                +
-              </button>
+          {/* Pool — a REAL booking (blocks the slot), same inputs + function as
+              the bookings manager's "Add pool time". Blue to match the pool pill. */}
+          <div className="rounded-lg border border-blue-400/30 bg-blue-500/[0.06] p-3">
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-blue-300">
+              🎱 Pool time — books the slot + makes a pay link
+            </p>
+            <div className="grid gap-2 sm:grid-cols-4">
+              <div>
+                <label className="text-[9px] font-bold uppercase tracking-widest text-cream/50">
+                  Date
+                </label>
+                <DatePickerInput
+                  value={poolDate}
+                  onChange={setPoolDate}
+                  className={poolFieldCls + " mt-1"}
+                />
+              </div>
+              <div>
+                <label className="text-[9px] font-bold uppercase tracking-widest text-cream/50">
+                  Start time
+                </label>
+                <input
+                  value={poolTime}
+                  onChange={(e) => setPoolTime(e.target.value)}
+                  placeholder="19:00"
+                  className={poolFieldCls + " mt-1"}
+                />
+              </div>
+              <div>
+                <label className="text-[9px] font-bold uppercase tracking-widest text-cream/50">
+                  Length (min)
+                </label>
+                <input
+                  value={poolDuration}
+                  onChange={(e) => setPoolDuration(e.target.value)}
+                  inputMode="numeric"
+                  placeholder="60"
+                  className={poolFieldCls + " mt-1"}
+                />
+              </div>
+              <div>
+                <label className="text-[9px] font-bold uppercase tracking-widest text-cream/50">
+                  Pool fee (£)
+                </label>
+                <input
+                  value={poolPence > 0 ? (poolPence / 100).toFixed(2) : ""}
+                  readOnly
+                  tabIndex={-1}
+                  placeholder="—"
+                  className={poolFieldCls + " mt-1 cursor-not-allowed opacity-80"}
+                />
+              </div>
             </div>
+            <label className="mt-2 flex items-start gap-2 text-[12px] text-cream/90">
+              <input
+                type="checkbox"
+                checked={poolEmail}
+                onChange={(e) => setPoolEmail(e.target.checked)}
+                disabled={!hasEmail}
+                className="mt-0.5 h-4 w-4 accent-blue-500 disabled:opacity-40"
+              />
+              <span className={hasEmail ? undefined : "opacity-50"}>
+                Email the customer the pay link now
+                {!hasEmail && (
+                  <span className="mt-0.5 block text-[10px] text-cream/50">
+                    No real email on this enquiry — send the link yourself.
+                  </span>
+                )}
+              </span>
+            </label>
+            <button
+              type="button"
+              onClick={submitPool}
+              disabled={poolBusy || poolPence <= 0}
+              className="mt-2 w-full rounded-full bg-blue-500 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-white transition hover:bg-blue-400 disabled:opacity-40"
+            >
+              {poolBusy ? "Adding…" : "Add pool booking + make pay link"}
+            </button>
+            <p className="mt-1.5 text-[10px] text-cream/40">
+              🔒 Fee locked to the standard pool rate by date, time &amp; length —
+              can&apos;t be mistyped.
+            </p>
+            {poolErr && <p className="mt-1 text-[11px] text-red-400">{poolErr}</p>}
+            {poolMsg && <p className="mt-1 text-[11px] text-blue-300">{poolMsg}</p>}
           </div>
-          {/* Golf — stepped per round */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
-              Golf{" "}
-              <span className="text-cream/45">
-                {money(golfUnit)}/round
-                {golfRounds > 0 ? ` · ${money(golfUnit * golfRounds)}` : ""}
+
+          {/* Golf — a paid extra (no slot booked), stepped per round → pay link */}
+          <div className="rounded-lg border border-cream/15 bg-ink/40 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 truncate text-[12px] text-cream/85">
+                🏌️ Golf{" "}
+                <span className="text-cream/45">
+                  {money(golfUnit)}/round
+                  {golfRounds > 0 ? ` · ${money(golfUnit * golfRounds)}` : ""}
+                </span>
               </span>
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setGolfRounds((r) => Math.max(0, r - 1))}
-                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-              >
-                −
-              </button>
-              <span className="w-5 text-center text-sm text-cream">
-                {golfRounds}
-              </span>
-              <button
-                type="button"
-                onClick={() => setGolfRounds((r) => r + 1)}
-                className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
-              >
-                +
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGolfRounds((r) => Math.max(0, r - 1))}
+                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                >
+                  −
+                </button>
+                <span className="w-5 text-center text-sm text-cream">
+                  {golfRounds}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGolfRounds((r) => r + 1)}
+                  className="h-6 w-6 rounded-full border border-cream/20 text-cream/70 hover:bg-cream/10"
+                >
+                  +
+                </button>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={submitGolf}
+              disabled={golfBusy || golfRounds < 1}
+              className="mt-2 w-full rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
+            >
+              {golfBusy ? "Creating…" : "Make golf pay link"}
+            </button>
+            {golfErr && <p className="mt-1 text-[11px] text-red-400">{golfErr}</p>}
+            {golfMsg && <p className="mt-1 text-[11px] text-plonkTeal">{golfMsg}</p>}
           </div>
-
-          {totalPence > 0 && (
-            <div className="flex items-center justify-between rounded-md border border-cream/10 bg-ink/60 px-2 py-1.5 text-[12px]">
-              <span className="font-bold uppercase tracking-wider text-cream/55">
-                Total
-              </span>
-              <span className="font-bold text-cream">{money(totalPence)}</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={createLink}
-            disabled={busy || totalPence < 100}
-            className="w-full rounded-full bg-plonkTeal px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110 disabled:opacity-40"
-          >
-            {busy ? "Creating…" : "Create pay link"}
-          </button>
-
-          <p className="text-[10px] text-cream/40">
-            Pool is estimated at the standard rate — the exact price is set when
-            you book the slot.
-          </p>
-          {err && <p className="text-[11px] text-red-400">{err}</p>}
-          {msg && <p className="text-[11px] text-plonkTeal">{msg}</p>}
         </div>
       )}
     </div>
