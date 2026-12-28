@@ -123,6 +123,48 @@ export default function ChessClockPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   // Minimal structural type so we don't depend on lib.dom carrying WakeLock.
   const wakeRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const audioRef = useRef<AudioContext | null>(null);
+
+  // Phones block audio until a user gesture, so we create/resume the audio on
+  // every tap (a gesture) — then the flag alarm can sound later from a timer.
+  const ensureAudio = useCallback(() => {
+    try {
+      if (!audioRef.current) {
+        const w = window as typeof window & {
+          webkitAudioContext?: typeof AudioContext;
+        };
+        const Ctx = w.AudioContext || w.webkitAudioContext;
+        if (Ctx) audioRef.current = new Ctx();
+      }
+      if (audioRef.current?.state === "suspended") audioRef.current.resume();
+    } catch {
+      /* no audio — fine */
+    }
+  }, []);
+
+  // A short triple-beep alarm when a clock hits zero.
+  const playFlagSound = useCallback(() => {
+    const ctx = audioRef.current;
+    if (!ctx) return;
+    try {
+      const t0 = ctx.currentTime;
+      [0, 0.26, 0.52].forEach((dt, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "square";
+        osc.frequency.value = i === 2 ? 1320 : 880; // last beep higher
+        const start = t0 + dt;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.3, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.24);
+      });
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   // Live remaining time for a side, counting the running clock down from its
   // last start so it stays accurate even if the tab was throttled/backgrounded.
@@ -167,6 +209,7 @@ export default function ChessClockPage() {
       });
       setFlagged(who);
       setActive(null);
+      playFlagSound();
       try {
         navigator.vibrate?.([120, 60, 120]);
       } catch {
@@ -244,6 +287,7 @@ export default function ChessClockPage() {
 
   // ── Start a fresh game ──
   function begin(min: number, inc: number, lbl: string) {
+    ensureAudio();
     const b = Math.round(min * 60000);
     setBaseMs(b);
     setIncMs(Math.round(inc * 1000));
@@ -260,6 +304,7 @@ export default function ChessClockPage() {
   }
 
   function resume(s: Snapshot) {
+    ensureAudio();
     setBaseMs(s.baseMs);
     setIncMs(s.incMs);
     setLabel(s.label);
@@ -277,6 +322,7 @@ export default function ChessClockPage() {
   // ── A player taps their half to end their turn ──
   function tap(side: 0 | 1) {
     if (phase !== "playing" || flagged !== null || paused) return;
+    ensureAudio();
 
     // First tap of the game: this player has just moved → start the OTHER
     // clock running. (Compute the next state explicitly so the save is exact.)
