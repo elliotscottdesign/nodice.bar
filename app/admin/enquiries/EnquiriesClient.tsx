@@ -4140,6 +4140,7 @@ function FulfilmentSection({
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [payCopied, setPayCopied] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   const [amountStr, setAmountStr] = useState("");
   const [payBusy, setPayBusy] = useState(false);
   const [emailBusy, setEmailBusy] = useState(false);
@@ -4649,21 +4650,13 @@ function FulfilmentSection({
               Client link
             </p>
             {shareable ? (
-              <div className="flex items-center gap-2">
-                <input
-                  readOnly
-                  value={shareUrl}
-                  onFocus={(e) => e.currentTarget.select()}
-                  className="min-w-0 flex-1 rounded-md border border-cream/15 bg-ink px-2.5 py-1.5 text-[11px] text-cream/75"
-                />
-                <button
-                  type="button"
-                  onClick={copyLink}
-                  className="shrink-0 rounded-full border border-plonkTeal/60 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/15"
-                >
-                  {linkCopied ? "Copied ✓" : "Copy link"}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={copyLink}
+                className="w-full rounded-full border border-plonkTeal/60 px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-plonkTeal transition hover:bg-plonkTeal/15"
+              >
+                {linkCopied ? "Copied ✓" : "Copy client link"}
+              </button>
             ) : (
               <p className="text-[10px] text-cream/40">
                 Pencil or confirm the enquiry to share a summary with the client.
@@ -4671,30 +4664,40 @@ function FulfilmentSection({
             )}
           </div>
 
-          <p className="text-[10px] font-bold uppercase tracking-widest text-cream/50">
-            Kitchen + bar brief
-          </p>
-          <textarea
-            readOnly
-            value={brief}
-            rows={14}
-            onFocus={(e) => e.currentTarget.select()}
-            className="w-full resize-y rounded-md border border-cream/15 bg-ink px-2.5 py-2 font-mono text-[11px] leading-relaxed text-cream/85"
-          />
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={copy}
-              className="rounded-full bg-plonkTeal px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110"
-            >
-              {copied ? "Copied ✓" : "Copy brief"}
-            </button>
-            <Hint>
-              <span className="text-[10px] text-cream/40">
-                Paste to the staff chat, or print for the pass.
-              </span>
-            </Hint>
-          </div>
+          <button
+            type="button"
+            onClick={() => setBriefOpen((o) => !o)}
+            aria-expanded={briefOpen}
+            className="flex w-full items-center justify-between gap-2 text-left text-[10px] font-bold uppercase tracking-widest text-cream/50 transition hover:text-cream/75"
+          >
+            <span>Kitchen + bar brief</span>
+            <span className="text-cream/40">{briefOpen ? "Hide ▾" : "Show ▸"}</span>
+          </button>
+          {briefOpen && (
+            <>
+              <textarea
+                readOnly
+                value={brief}
+                rows={14}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full resize-y rounded-md border border-cream/15 bg-ink px-2.5 py-2 font-mono text-[11px] leading-relaxed text-cream/85"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={copy}
+                  className="rounded-full bg-plonkTeal px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-ink transition hover:brightness-110"
+                >
+                  {copied ? "Copied ✓" : "Copy brief"}
+                </button>
+                <Hint>
+                  <span className="text-[10px] text-cream/40">
+                    Paste to the staff chat, or print for the pass.
+                  </span>
+                </Hint>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

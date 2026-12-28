@@ -244,7 +244,23 @@ Deno.serve(async (req) => {
         .eq("enquiry_id", match.id)
         .eq("gmail_message_id", messageId)
         .maybeSingle();
-      if (!dupMsg && (body || subject)) {
+      // The SAME email can reach us twice under two different Gmail ids (the
+      // scanner occasionally re-ids a message ~a minute apart), which the id
+      // check above misses — doubling the message on the thread. Guard on the
+      // body too: skip if an identical inbound is already on this enquiry.
+      let already = !!dupMsg;
+      if (!already && body) {
+        const { data: sameBody } = await db
+          .from("enquiry_messages")
+          .select("id")
+          .eq("enquiry_id", match.id)
+          .eq("direction", "in")
+          .eq("body", body)
+          .limit(1)
+          .maybeSingle();
+        already = !!sameBody;
+      }
+      if (!already && (body || subject)) {
         await db
           .from("enquiry_messages")
           .insert({
