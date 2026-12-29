@@ -412,12 +412,6 @@ function DiceGamesPanel() {
             </Link>
           </div>
         </div>
-        <p className="mt-3 text-center text-xs text-cream/45">
-          Want the rules to take away?{" "}
-          <Link href="/dicegames" className="font-semibold text-cream/70 underline hover:text-cream">
-            Print the mini zine ↗
-          </Link>
-        </p>
       </div>
     </details>
   );

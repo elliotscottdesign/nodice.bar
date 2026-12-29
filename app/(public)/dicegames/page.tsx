@@ -14,7 +14,7 @@ import { Die3D } from "@/components/DiceGamesArt";
 export const metadata: Metadata = {
   title: "Dice games",
   description:
-    "Six great dice games to play at No Dice, London Fields — Ship, Captain, Crew; Aces; Mafia; 21; + & −; and 3 or More. Rules for each, plus a mini zine to print.",
+    "Six great dice games to play at No Dice, London Fields — Ship, Captain, Crew; Aces; Mafia; 21; + & −; and 3 or More. Rules for each, free to play at the bar.",
   alternates: { canonical: "/dicegames" },
 };
 
@@ -36,14 +36,8 @@ export default function DiceGamesPage() {
         </p>
         <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <Link
-            href="/dicegames-zine"
-            className="inline-block rounded-full bg-plonkPink px-8 py-4 text-sm font-bold uppercase tracking-widest text-white transition hover:bg-plonkPink/90"
-          >
-            🖨 Print the mini zine
-          </Link>
-          <Link
             href="/pokerdice"
-            className="inline-block rounded-full border border-cream/25 px-8 py-4 text-sm font-bold uppercase tracking-widest text-cream transition hover:bg-cream/10"
+            className="inline-block rounded-full bg-plonkPink px-8 py-4 text-sm font-bold uppercase tracking-widest text-white transition hover:bg-plonkPink/90"
           >
             🎲 Poker Dice score card
           </Link>
@@ -112,19 +106,6 @@ export default function DiceGamesPage() {
         </article>
       </section>
 
-      {/* print it */}
-      <section className="mx-auto mt-14 max-w-xl border-t border-cream/10 pt-10 text-center">
-        <h2 className="font-display text-4xl uppercase tracking-[0.02em] text-cream">Take the rules with you</h2>
-        <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-cream/70">
-          All six games fit on one sheet of A4 that folds into a pocket-sized booklet — no stapler needed.
-        </p>
-        <Link
-          href="/dicegames-zine"
-          className="mt-6 inline-block rounded-full border border-cream/25 px-8 py-3 text-xs font-bold uppercase tracking-widest text-cream transition hover:bg-cream/10"
-        >
-          🖨 Print the mini zine
-        </Link>
-      </section>
     </main>
   );
 }
