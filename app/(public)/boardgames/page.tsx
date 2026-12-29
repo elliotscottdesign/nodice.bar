@@ -206,7 +206,7 @@ function MoreToPlay() {
           More ways to play
         </h2>
         <p className="mb-4 text-sm text-cream/60">No board needed — tap to open.</p>
-        <div className="divide-y divide-cream/10 overflow-hidden rounded-2xl border border-cream/15 bg-white/5">
+        <div className="flex flex-col gap-3">
           <ChessPanel />
           <DiceGamesPanel />
         </div>
@@ -219,7 +219,7 @@ function MoreToPlay() {
 // be) plus a sign-up so people can hear when we run a chess night.
 function ChessPanel() {
   return (
-    <details className="group">
+    <details className="group overflow-hidden rounded-2xl border border-cream/15 bg-white/5">
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 transition hover:bg-white/5 [&::-webkit-details-marker]:hidden sm:px-5">
         <span className="font-display text-2xl leading-none text-plonkTeal">♟</span>
         <span className="min-w-0 flex-1">
@@ -340,7 +340,7 @@ function ChessSignup() {
 // plus the Poker Dice score card. Reads lib/diceGames.ts.
 function DiceGamesPanel() {
   return (
-    <details className="group">
+    <details className="group overflow-hidden rounded-2xl border border-cream/15 bg-white/5">
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 transition hover:bg-white/5 [&::-webkit-details-marker]:hidden sm:px-5">
         <span className="font-display text-2xl leading-none">🎲</span>
         <span className="min-w-0 flex-1">
