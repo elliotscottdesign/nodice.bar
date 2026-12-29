@@ -255,7 +255,7 @@ export default function PokerDicePage() {
           <div style={{ fontFamily: DISPLAY, fontSize: 25, letterSpacing: ".03em", lineHeight: 1, color: on ? "#fff" : C.text }}>
             {title}
           </div>
-          <div style={{ fontSize: 12.5, color: C.dim, marginTop: 5, lineHeight: 1.35 }}>{sub}</div>
+          {sub ? <div style={{ fontSize: 12.5, color: C.dim, marginTop: 5, lineHeight: 1.35 }}>{sub}</div> : null}
         </button>
       );
     };
@@ -269,8 +269,8 @@ export default function PokerDicePage() {
           </div>
 
           <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-            {choice("me", "🙋 JUST ME", "My own card on this phone. Everyone at the table scans the QR and keeps their own.")}
-            {choice("table", "👥 WHOLE TABLE", "One phone for the game — everyone’s scores side by side.")}
+            {choice("me", "🙋 SOLO PLAY", "")}
+            {choice("table", "👥 PLAYERS", "")}
           </div>
 
           {st.players.length > 0 && (
