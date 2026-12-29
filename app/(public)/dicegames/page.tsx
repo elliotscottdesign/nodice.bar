@@ -48,19 +48,6 @@ export default function DiceGamesPage() {
             🎲 Poker Dice score card
           </Link>
         </div>
-
-        {/* jump list */}
-        <nav aria-label="The games" className="mt-8 flex flex-wrap justify-center gap-2">
-          {DICE_GAMES.map((g) => (
-            <a
-              key={g.slug}
-              href={`#${g.slug}`}
-              className="rounded-full border border-cream/15 px-4 py-2 font-display text-lg uppercase tracking-[0.04em] text-cream/85 transition hover:border-plonkPink hover:text-cream"
-            >
-              {g.title}
-            </a>
-          ))}
-        </nav>
       </section>
 
       {/* the games */}

@@ -24,15 +24,15 @@ const MAX_PLAYERS = 6;
 const SAVE_KEY = "nd_pokerdice_v1";
 
 const C = {
-  ink: "#07130E",
-  card: "#0D2118",
-  card2: "#123024",
-  line: "rgba(52,211,153,.28)",
-  lineDim: "rgba(52,211,153,.13)",
-  green: "#34D399",
-  gold: "#F4C542",
-  text: "#F2F5EE",
-  dim: "#93A89C",
+  ink: "#000000",
+  card: "#101010",
+  card2: "#181818",
+  line: "rgba(242,235,217,.28)",
+  lineDim: "rgba(242,235,217,.13)",
+  green: "#DA1B33",
+  gold: "#DA1B33",
+  text: "#F2EBD9",
+  dim: "#C7BFA9",
   red: "#F87171",
 };
 
@@ -247,7 +247,7 @@ export default function PokerDicePage() {
             padding: "12px 12px 13px",
             borderRadius: 14,
             cursor: "pointer",
-            background: on ? "rgba(52,211,153,.16)" : "rgba(255,255,255,.04)",
+            background: on ? "rgba(242,235,217,.16)" : "rgba(255,255,255,.04)",
             border: `1px solid ${on ? C.green : "rgba(255,255,255,.12)"}`,
             color: C.text,
           }}
@@ -367,7 +367,7 @@ export default function PokerDicePage() {
                   border: "none",
                   cursor: ready ? "pointer" : "default",
                   background: ready ? C.gold : "rgba(255,255,255,.08)",
-                  color: ready ? "#14110A" : C.dim,
+                  color: ready ? "#ffffff" : C.dim,
                   fontFamily: DISPLAY,
                   fontSize: 24,
                   letterSpacing: ".05em",
@@ -519,9 +519,9 @@ export default function PokerDicePage() {
             border: "none",
             borderBottom: `1px solid ${C.lineDim}`,
             borderLeft: `1px solid ${C.lineDim}`,
-            background: preview ? "rgba(244,197,66,.18)" : "rgba(244,197,66,.06)",
-            boxShadow: `inset 0 0 0 1px ${preview ? "rgba(244,197,66,.55)" : "rgba(244,197,66,.2)"}`,
-            color: preview ? C.gold : "rgba(244,197,66,.45)",
+            background: preview ? "rgba(218,27,51,.18)" : "rgba(218,27,51,.06)",
+            boxShadow: `inset 0 0 0 1px ${preview ? "rgba(218,27,51,.55)" : "rgba(218,27,51,.2)"}`,
+            color: preview ? C.gold : "rgba(218,27,51,.45)",
             fontFamily: BODY,
             fontWeight: 800,
             fontSize: 17,
@@ -543,7 +543,7 @@ export default function PokerDicePage() {
           border: "none",
           borderBottom: `1px solid ${C.lineDim}`,
           borderLeft: `1px solid ${C.lineDim}`,
-          background: has ? "transparent" : isNext && !solo ? "rgba(244,197,66,.07)" : "rgba(255,255,255,.025)",
+          background: has ? "transparent" : isNext && !solo ? "rgba(218,27,51,.07)" : "rgba(255,255,255,.025)",
           color: has ? (v === 0 ? C.dim : "#fff") : "rgba(255,255,255,.22)",
           fontFamily: BODY,
           fontWeight: 700,
@@ -558,7 +558,7 @@ export default function PokerDicePage() {
 
   // GRAND TOTAL stays pinned to the bottom of the card while it scrolls
   const pin = (strong: boolean): React.CSSProperties =>
-    strong ? { position: "sticky", bottom: 0, zIndex: 1, borderTop: `1px solid ${C.gold}`, background: "#16301F" } : {};
+    strong ? { position: "sticky", bottom: 0, zIndex: 1, borderTop: `1px solid ${C.gold}`, background: "#1A0A0D" } : {};
   const sumRow = (label: string, val: (p: Player) => React.ReactNode, strong = false, key = label) => (
     <div key={key} style={{ display: "contents" }}>
       <div
@@ -571,7 +571,7 @@ export default function PokerDicePage() {
           fontSize: strong ? 20 : 16,
           letterSpacing: ".03em",
           color: strong ? C.gold : C.green,
-          background: "rgba(52,211,153,.06)",
+          background: "rgba(242,235,217,.06)",
           whiteSpace: "nowrap",
           overflow: "hidden",
           ...pin(strong),
@@ -584,7 +584,7 @@ export default function PokerDicePage() {
           key={p.id + label}
           style={{
             ...cellBase,
-            background: "rgba(52,211,153,.06)",
+            background: "rgba(242,235,217,.06)",
             fontFamily: strong ? DISPLAY : BODY,
             fontWeight: 700,
             fontSize: strong ? 24 : 15,
@@ -614,7 +614,7 @@ export default function PokerDicePage() {
           gap: 8,
           padding: "8px 12px",
           borderRadius: 12,
-          background: over ? "rgba(244,197,66,.14)" : C.card,
+          background: over ? "rgba(218,27,51,.14)" : C.card,
           border: `1px solid ${over ? C.gold : C.line}`,
           marginBottom: 8,
         }}
@@ -674,7 +674,7 @@ export default function PokerDicePage() {
                 position: "sticky",
                 top: 0,
                 zIndex: 2,
-                background: next?.id === p.id && !solo ? "#3A3212" : C.card2,
+                background: next?.id === p.id && !solo ? "#3A0F16" : C.card2,
                 fontFamily: DISPLAY,
                 fontSize: 17,
                 letterSpacing: ".02em",
@@ -793,7 +793,7 @@ export default function PokerDicePage() {
               borderRadius: 999,
               border: "none",
               background: C.gold,
-              color: "#14110A",
+              color: "#ffffff",
               fontFamily: DISPLAY,
               fontSize: 21,
               letterSpacing: ".04em",
@@ -868,9 +868,9 @@ function Picker({
         padding: "12px 6px 10px",
         borderRadius: 12,
         cursor: "pointer",
-        background: opts.tone === "gold" ? C.gold : opts.tone === "dim" ? "rgba(255,255,255,.05)" : "rgba(52,211,153,.12)",
+        background: opts.tone === "gold" ? C.gold : opts.tone === "dim" ? "rgba(255,255,255,.05)" : "rgba(242,235,217,.12)",
         border: `1px solid ${opts.tone === "gold" ? C.gold : opts.tone === "dim" ? "rgba(255,255,255,.14)" : C.line}`,
-        color: opts.tone === "gold" ? "#14110A" : "#fff",
+        color: opts.tone === "gold" ? "#ffffff" : "#fff",
         fontFamily: DISPLAY,
         fontSize: 28,
         lineHeight: 1,
@@ -878,7 +878,7 @@ function Picker({
     >
       {label}
       {opts.sub && (
-        <div style={{ fontFamily: BODY, fontSize: 11, fontWeight: 600, marginTop: 4, color: opts.tone === "gold" ? "#14110A" : C.dim }}>
+        <div style={{ fontFamily: BODY, fontSize: 11, fontWeight: 600, marginTop: 4, color: opts.tone === "gold" ? "#ffffff" : C.dim }}>
           {opts.sub}
         </div>
       )}
@@ -973,7 +973,7 @@ function Picker({
                 borderRadius: 10,
                 background: typedOk ? C.gold : "rgba(255,255,255,.06)",
                 border: "none",
-                color: typedOk ? "#14110A" : C.dim,
+                color: typedOk ? "#ffffff" : C.dim,
                 fontFamily: DISPLAY,
                 fontSize: 24,
                 cursor: typedOk ? "pointer" : "default",
@@ -1094,7 +1094,7 @@ function Rules({ onClose }: { onClose: () => void }) {
           <li>Nothing fits? Put a 0 in any box — you have to fill one every turn.</li>
           <li>13 turns fill the card. Highest grand total wins.</li>
         </ol>
-        <div style={{ fontSize: 13.5, color: C.text, lineHeight: 1.5, marginBottom: 10, padding: "8px 10px", borderRadius: 10, background: "rgba(244,197,66,.08)", border: "1px solid rgba(244,197,66,.3)" }}>
+        <div style={{ fontSize: 13.5, color: C.text, lineHeight: 1.5, marginBottom: 10, padding: "8px 10px", borderRadius: 10, background: "rgba(218,27,51,.08)", border: "1px solid rgba(218,27,51,.3)" }}>
           🎲 <b>No dice?</b> Tap ROLL. Tap any die to hold it, roll the rest — three rolls a turn. Your empty boxes light up gold
           with what they’d score: tap one and it goes in, then it’s the next player’s go.
         </div>
@@ -1122,7 +1122,7 @@ function Rules({ onClose }: { onClose: () => void }) {
             borderRadius: 999,
             border: "none",
             background: C.gold,
-            color: "#14110A",
+            color: "#ffffff",
             fontFamily: DISPLAY,
             fontSize: 21,
             letterSpacing: ".04em",
@@ -1156,7 +1156,7 @@ function Die({ n, size = 18, fill = false }: { n: number; size?: number; fill?: 
     >
       <rect x="4" y="4" width="92" height="92" rx="20" fill="#fff" />
       {(PIPS[n] || []).map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r="10" fill="#07130E" />
+        <circle key={i} cx={x} cy={y} r="10" fill="#000000" />
       ))}
     </svg>
   );
@@ -1221,7 +1221,7 @@ function DiceTray({
                         bottom: -9,
                         transform: "translateX(-50%)",
                         background: C.gold,
-                        color: "#14110A",
+                        color: "#ffffff",
                         fontFamily: DISPLAY,
                         fontSize: 12,
                         letterSpacing: ".06em",
@@ -1254,8 +1254,8 @@ function DiceTray({
           borderRadius: 999,
           border: "none",
           cursor: canRoll ? "pointer" : "default",
-          background: canRoll ? C.gold : "rgba(244,197,66,.14)",
-          color: canRoll ? "#14110A" : C.gold,
+          background: canRoll ? C.gold : "rgba(218,27,51,.14)",
+          color: canRoll ? "#ffffff" : C.gold,
           fontFamily: DISPLAY,
           fontSize: 22,
           letterSpacing: ".05em",

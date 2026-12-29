@@ -22,6 +22,9 @@ import {
   type Difficulty,
   type Genre,
 } from "@/lib/boardGames";
+import { DICE_GAMES, keepRuns } from "@/lib/diceGames";
+import { Die3D } from "@/components/DiceGamesArt";
+import { supabase } from "@/lib/supabase";
 
 // /boardgames — the games on our shelves as an interactive scatter map (founder
 // 14 Dec 2026, inspired by everynoise.com): every game is a label placed by how
@@ -147,11 +150,11 @@ export default function BoardGamesPage() {
         sliderKey="hero.boardgames"
       />
 
-      <ChessClockCard />
-
       <RulesHelper game={game} setGame={setGame} questionRef={questionRef} />
 
       <GamesMap onAsk={askAbout} />
+
+      <MoreToPlay />
     </main>
   );
 }
@@ -190,43 +193,233 @@ function QrSvg({ text, size = 128 }: { text: string; size?: number }) {
   );
 }
 
-// The chess clock sits by the board — a phone split top/bottom, each player taps
-// their half when they've moved. Linked here and scannable so a table can open
-// it straight away. (/chess-clock — founder 28 Dec 2026.)
-function ChessClockCard() {
-  const url = "https://nodice.bar/chess-clock";
+// ---------- More ways to play — folded under the games list (founder, 29 Dec 2026) ----------
+// Two expandables beneath "All our games": ♟ Chess (the chess clock + a sign-up to
+// hear about chess nights) and 🎲 Dice games (the six zine games + Poker Dice). The
+// dice content reads lib/diceGames.ts — the same source as /dicegames + the zine, so
+// the three never disagree.
+function MoreToPlay() {
   return (
-    <section className="px-5 pt-2 sm:px-6">
+    <section className="px-5 pb-24 pt-2 sm:px-6">
       <div className="mx-auto max-w-5xl">
-        <div className="flex flex-col items-center gap-5 rounded-2xl border border-cream/15 bg-white/5 p-5 sm:flex-row sm:p-6">
+        <h2 className="mb-1 font-display text-2xl uppercase tracking-wider text-cream sm:text-3xl">
+          More ways to play
+        </h2>
+        <p className="mb-4 text-sm text-cream/60">No board needed — tap to open.</p>
+        <div className="divide-y divide-cream/10 overflow-hidden rounded-2xl border border-cream/15 bg-white/5">
+          <ChessPanel />
+          <DiceGamesPanel />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ♟ Chess — the chess clock (link + scannable QR, as the standalone card used to
+// be) plus a sign-up so people can hear when we run a chess night.
+function ChessPanel() {
+  return (
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 transition hover:bg-white/5 [&::-webkit-details-marker]:hidden sm:px-5">
+        <span className="font-display text-2xl leading-none text-plonkTeal">♟</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-display text-xl uppercase leading-none tracking-[0.02em] text-cream">
+            Chess
+          </span>
+          <span className="mt-0.5 block text-[11px] font-bold uppercase tracking-[0.18em] text-plonkTeal">
+            Clock + chess nights
+          </span>
+        </span>
+        <span className="shrink-0 text-cream/40 transition-transform group-open:rotate-90">▸</span>
+      </summary>
+      <div className="px-4 pb-5 sm:px-5">
+        {/* the chess clock */}
+        <div className="flex flex-col items-center gap-4 rounded-xl border border-cream/12 bg-black/30 p-4 sm:flex-row sm:p-5">
           <div className="min-w-0 flex-1 text-center sm:text-left">
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-plonkTeal">
-              Free to use · sits by the board
-            </p>
-            <h2 className="mt-1 font-display text-3xl sm:text-4xl">
-              ♟ Chess clock
-            </h2>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-cream/70">
-              Stand the phone beside the board. Pick how long the game is — each
-              player taps their own half when they finish a move. Pause any time,
-              and snap a photo of the board to pick the game up again later.
+            <h3 className="font-display text-2xl text-cream">♟ Chess clock</h3>
+            <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-cream/70">
+              Stand a phone beside the board. Pick how long the game is — each player
+              taps their own half when they finish a move. Pause any time, and snap a
+              photo of the board to pick it up again later.
             </p>
             <Link
               href="/chess-clock"
-              className="mt-4 inline-flex items-center gap-2 rounded-full bg-plonkTeal px-6 py-3 text-sm font-bold uppercase tracking-wider text-ink transition hover:brightness-110"
+              className="mt-3 inline-flex items-center gap-2 rounded-full bg-plonkTeal px-6 py-3 text-sm font-bold uppercase tracking-wider text-ink transition hover:brightness-110"
             >
               Open the chess clock →
             </Link>
           </div>
           <div className="flex shrink-0 flex-col items-center gap-1">
-            <QrSvg text={url} size={128} />
-            <span className="text-[10px] uppercase tracking-wider text-cream/45">
-              Scan to open
-            </span>
+            <QrSvg text="https://nodice.bar/chess-clock" size={110} />
+            <span className="text-[10px] uppercase tracking-wider text-cream/45">Scan to open</span>
           </div>
         </div>
+        {/* hear about chess nights */}
+        <ChessSignup />
       </div>
-    </section>
+    </details>
+  );
+}
+
+// Writes to the same public.newsletter_signups table every other sign-up on the
+// site uses (minigolf, etc.), tagged source='chess' so the founder can pull the
+// chess-night list. No new backend — the table takes anon inserts.
+function ChessSignup() {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const { error } = await supabase()
+        .from("newsletter_signups")
+        .insert({ email: trimmed, source: "chess", consent: true });
+      if (error && !/duplicate|unique/i.test(error.message)) throw error;
+      setDone(true);
+    } catch (e2) {
+      setErr(
+        e2 instanceof Error ? e2.message : "Couldn't add you — try again or email info@nodice.bar",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-xl border border-plonkTeal/30 bg-plonkTeal/[0.06] p-4 sm:p-5">
+      {done ? (
+        <div className="text-center">
+          <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-plonkTeal">
+            You're on the list
+          </div>
+          <p className="mt-2 text-sm text-cream/85">
+            We'll email you when we set a date for chess at No Dice.
+          </p>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="block min-w-0 flex-1">
+            <span className="mb-1.5 block font-display text-lg uppercase tracking-[0.02em] text-cream">
+              ♟ Play chess with us
+            </span>
+            <span className="mb-2 block text-sm text-cream/70">
+              Fancy a regular chess night? Drop your email and we'll let you know when the
+              first one's on.
+            </span>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(ev) => setEmail(ev.target.value)}
+              placeholder="you@email.com"
+              autoComplete="email"
+              className="w-full rounded-full border border-cream/15 bg-ink/40 px-5 py-3 text-base text-cream placeholder-cream/40 focus:border-plonkTeal focus:outline-none"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={busy || !email.trim()}
+            className="shrink-0 rounded-full bg-plonkTeal px-6 py-3 text-xs font-bold uppercase tracking-widest text-ink transition hover:brightness-110 disabled:opacity-50"
+          >
+            {busy ? "Adding you…" : "Notify me"}
+          </button>
+        </form>
+      )}
+      {err && <p className="mt-2 text-xs text-plonkPink">{err}</p>}
+    </div>
+  );
+}
+
+// 🎲 Dice games — the six games from the mini zine, each expandable to its rules,
+// plus the Poker Dice score card. Reads lib/diceGames.ts.
+function DiceGamesPanel() {
+  return (
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 transition hover:bg-white/5 [&::-webkit-details-marker]:hidden sm:px-5">
+        <span className="font-display text-2xl leading-none">🎲</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-display text-xl uppercase leading-none tracking-[0.02em] text-cream">
+            Dice games
+          </span>
+          <span className="mt-0.5 block text-[11px] font-bold uppercase tracking-[0.18em] text-plonkPink">
+            Six games + Poker Dice
+          </span>
+        </span>
+        <span className="shrink-0 text-cream/40 transition-transform group-open:rotate-90">▸</span>
+      </summary>
+      <div className="px-3 pb-4 sm:px-4">
+        <div className="divide-y divide-cream/10 overflow-hidden rounded-xl border border-cream/10 bg-black/20">
+          {DICE_GAMES.map((g) => (
+            <details key={g.slug} className="group/dg">
+              <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-3 transition hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+                <Die3D
+                  n={g.faces[0]}
+                  top={((g.faces[0] + 1) % 6) + 1}
+                  side={((g.faces[0] + 3) % 6) + 1}
+                  size={30}
+                  tilt={-8}
+                  color="#F2EDE4"
+                  paper="#000"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-display text-lg uppercase leading-none tracking-[0.02em] text-cream">
+                    {g.title}
+                  </span>
+                  <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-[0.16em] text-plonkPink">
+                    {g.need}
+                  </span>
+                </span>
+                <span className="shrink-0 text-cream/40 transition-transform group-open/dg:rotate-90">▸</span>
+              </summary>
+              <div className="space-y-2 px-3 pb-3.5 pl-[52px] text-[14px] leading-relaxed text-cream/80">
+                {g.blocks.map((b, j) => (
+                  <p key={j}>
+                    {b.lead && (
+                      <span className="mr-1 font-display text-base uppercase tracking-[0.05em] text-cream">
+                        {b.lead}:
+                      </span>
+                    )}
+                    {keepRuns(b.text)}
+                  </p>
+                ))}
+              </div>
+            </details>
+          ))}
+          {/* Poker Dice — scored on your phone */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-plonkPink/[0.06] px-3 py-3.5">
+            <div className="flex items-center gap-3">
+              <Die3D n={6} top={5} side={4} size={30} tilt={-6} color="#DA1B33" paper="#000" />
+              <span className="min-w-0">
+                <span className="block font-display text-lg uppercase leading-none tracking-[0.02em] text-cream">
+                  Poker Dice
+                </span>
+                <span className="mt-0.5 block text-[13px] leading-snug text-cream/70">
+                  Five-dice scoring game — keep score on your phone.
+                </span>
+              </span>
+            </div>
+            <Link
+              href="/pokerdice"
+              className="shrink-0 rounded-full bg-plonkPink px-5 py-2.5 text-xs font-bold uppercase tracking-widest text-white transition hover:bg-plonkPink/90"
+            >
+              Score card →
+            </Link>
+          </div>
+        </div>
+        <p className="mt-3 text-center text-xs text-cream/45">
+          Want the rules to take away?{" "}
+          <Link href="/dicegames" className="font-semibold text-cream/70 underline hover:text-cream">
+            Print the mini zine ↗
+          </Link>
+        </p>
+      </div>
+    </details>
   );
 }
 
