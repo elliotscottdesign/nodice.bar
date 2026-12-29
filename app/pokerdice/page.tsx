@@ -125,7 +125,15 @@ const diceScore = (cat: Cat, v: number[], p: Player): number => {
 };
 
 const uid = () => Math.random().toString(36).slice(2, 9);
-const fresh = (mode: State["mode"] = "table"): State => ({ v: 1, mode, started: false, players: [] });
+// A new game always starts with one blank player ready — no mode to pick, just
+// type a name (add more for a group) and start. Solo is simply one player, which
+// the score grid already handles (solo = players.length === 1). Founder 29 Dec 2026.
+const fresh = (mode: State["mode"] = "table"): State => ({
+  v: 1,
+  mode,
+  started: false,
+  players: [{ id: uid(), name: "", s: {}, extra: 0 }],
+});
 
 const filled = (p: Player) => ALL.filter((r) => typeof p.s[r.id] === "number").length;
 const upperSum = (p: Player) => UPPER.reduce((t, r) => t + (p.s[r.id] ?? 0), 0);
@@ -223,12 +231,6 @@ export default function PokerDicePage() {
 
   // ══ SETUP ═══════════════════════════════════════════════════════════════
   if (!st.started) {
-    const setMode = (mode: State["mode"]) => {
-      const blank = { id: uid(), name: "", s: {}, extra: 0 };
-      const players = mode === "me" ? [st.players[0] || blank] : st.players.length ? st.players : [blank];
-      if (players[0] === blank) setFocusId(blank.id);
-      save({ ...st, mode, players });
-    };
     const addPlayer = () => {
       if (st.players.length >= MAX_PLAYERS) return;
       const id = uid();
@@ -236,29 +238,6 @@ export default function PokerDicePage() {
       save({ ...st, players: [...st.players, { id, name: "", s: {}, extra: 0 }] });
     };
     const ready = st.players.length >= 1 && st.players.every((p) => p.name.trim());
-    const choice = (mode: State["mode"], title: string, sub: string) => {
-      const on = st.mode === mode && st.players.length > 0;
-      return (
-        <button
-          onClick={() => setMode(mode)}
-          style={{
-            flex: 1,
-            textAlign: "left",
-            padding: "12px 12px 13px",
-            borderRadius: 14,
-            cursor: "pointer",
-            background: on ? "rgba(242,235,217,.16)" : "rgba(255,255,255,.04)",
-            border: `1px solid ${on ? C.green : "rgba(255,255,255,.12)"}`,
-            color: C.text,
-          }}
-        >
-          <div style={{ fontFamily: DISPLAY, fontSize: 25, letterSpacing: ".03em", lineHeight: 1, color: on ? "#fff" : C.text }}>
-            {title}
-          </div>
-          {sub ? <div style={{ fontSize: 12.5, color: C.dim, marginTop: 5, lineHeight: 1.35 }}>{sub}</div> : null}
-        </button>
-      );
-    };
 
     return (
       <Shell>
@@ -268,20 +247,15 @@ export default function PokerDicePage() {
             NEW GAME
           </div>
 
-          <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-            {choice("me", "🙋 SOLO PLAY", "")}
-            {choice("table", "👥 PLAYERS", "")}
-          </div>
-
           {st.players.length > 0 && (
             <>
               <div style={{ fontFamily: DISPLAY, fontSize: 20, color: C.gold, letterSpacing: ".04em", marginBottom: 6 }}>
-                {st.mode === "me" ? "YOUR NAME" : "WHO’S PLAYING?"}
+                WHO’S PLAYING?
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
                 {st.players.map((p, i) => (
                   <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    {st.mode === "table" && (
+                    {st.players.length > 1 && (
                       <span style={{ fontFamily: DISPLAY, fontSize: 22, color: C.green, width: 18 }}>{i + 1}</span>
                     )}
                     <input
@@ -293,10 +267,10 @@ export default function PokerDicePage() {
                       placeholder="Name"
                       autoCapitalize="words"
                       autoFocus={p.id === focusId}
-                      enterKeyHint={st.mode === "table" && i === st.players.length - 1 && st.players.length < MAX_PLAYERS ? "next" : "done"}
+                      enterKeyHint={i === st.players.length - 1 && st.players.length < MAX_PLAYERS ? "next" : "done"}
                       onKeyDown={(e) => {
                         // RETURN on the last name adds the next player
-                        if (e.key === "Enter" && st.mode === "table" && i === st.players.length - 1 && p.name.trim()) addPlayer();
+                        if (e.key === "Enter" && i === st.players.length - 1 && p.name.trim()) addPlayer();
                       }}
                       style={{
                         flex: 1,
@@ -311,7 +285,7 @@ export default function PokerDicePage() {
                         fontFamily: BODY,
                       }}
                     />
-                    {st.mode === "table" && st.players.length > 1 && (
+                    {st.players.length > 1 && (
                       <button
                         onClick={() => save({ ...st, players: st.players.filter((q) => q.id !== p.id) })}
                         aria-label={`Remove player ${i + 1}`}
@@ -331,7 +305,7 @@ export default function PokerDicePage() {
                   </div>
                 ))}
               </div>
-              {st.mode === "table" && st.players.length < MAX_PLAYERS && (
+              {st.players.length < MAX_PLAYERS && (
                 <button
                   onClick={addPlayer}
                   style={{
@@ -373,7 +347,7 @@ export default function PokerDicePage() {
                   letterSpacing: ".05em",
                 }}
               >
-                {ready ? "START THE GAME" : st.mode === "me" ? "TYPE YOUR NAME" : "NAME EVERY PLAYER"}
+                {ready ? "START THE GAME" : st.players.length > 1 ? "NAME EVERY PLAYER" : "ADD YOUR NAME"}
               </button>
             </>
           )}
