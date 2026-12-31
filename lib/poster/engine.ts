@@ -362,6 +362,49 @@ function fitDisplayBlock(
   return { px: px2, lines: [words.join(" ")] };
 }
 
+// Like fitDisplayBlock but HONOURS explicit line breaks (the Return key): the
+// text is split on newlines first, each line is then word-wrapped to the width,
+// and a blank line stays as a gap. Used for the text-box deal poster, where the
+// founder lays the info out by hand (one drink per line). fitDisplayBlock on its
+// own splits on all whitespace, so it would swallow the Return key.
+function fitDisplayBlockML(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxW: number,
+  targetPx: number,
+  maxLines: number,
+  maxBlockH: number,
+): { px: number; lines: string[] } {
+  const paras = String(text || "").split(/\r?\n/);
+  if (!paras.some((p) => p.trim())) return { px: targetPx, lines: [] };
+  let px = targetPx;
+  for (let guard = 0; guard < 60 && px > 8; guard++) {
+    const lines: string[] = [];
+    for (const para of paras) {
+      const w = para.trim().split(/\s+/).filter(Boolean);
+      if (!w.length) {
+        lines.push("");
+        continue;
+      }
+      for (const wl of wrapVarying(ctx, w, px, () => maxW)) lines.push(wl);
+    }
+    const tooWide = lines.some((l) => l && ctx.measureText(l).width > maxW);
+    const blockH = lines.length * px * 1.05;
+    if (!tooWide && lines.length <= maxLines && blockH <= maxBlockH) {
+      return { px, lines };
+    }
+    px -= Math.max(2, px * 0.04);
+  }
+  // Fallback: everything on wrapped lines at the floor size, newlines kept.
+  const lines: string[] = [];
+  for (const para of paras) {
+    const w = para.trim().split(/\s+/).filter(Boolean);
+    if (!w.length) lines.push("");
+    else for (const wl of wrapVarying(ctx, w, px, () => maxW)) lines.push(wl);
+  }
+  return { px, lines };
+}
+
 // ── Photo treatment (all ported unchanged) ───────────────────────────────────
 // Content-aware cover crop for a target aspect `tar`: finds where the faces /
 // bodies are (skin tone + detail) and slides the crop window to keep them centred,
@@ -1251,9 +1294,12 @@ export async function renderEventPoster({
     const d2 = (detail || "").trim();
     if (d2) {
       const regionH = imgBottom - imgTop;
-      const fit = fitDisplayBlock(
+      // Honour the Return key: each typed line is its own line on the poster
+      // (then wrapped if still too wide), so the founder lays the info out by
+      // hand — one drink/price per line. A blank line leaves a gap.
+      const fit = fitDisplayBlockML(
         ctx,
-        d2.toUpperCase().replace(/\s*\n\s*/g, "\n"),
+        d2.toUpperCase(),
         x1 - x0,
         Math.round(SB * 0.12 * bs),
         16,
