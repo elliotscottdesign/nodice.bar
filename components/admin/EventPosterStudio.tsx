@@ -892,6 +892,33 @@ export default function EventPosterStudio({
     }
   }
 
+  // The PRINT version: black artwork on a see-through background, A3 @ 300dpi.
+  // Print it on coloured paper and the paper shows through where the poster is
+  // see-through, so you get black ink on your chosen colour — no ink wasted on
+  // a background (founder, 31 Dec 2026).
+  async function savePrintFile() {
+    if (!canRender) return;
+    setBusy("print");
+    setErr("");
+    setDone("");
+    try {
+      const ok = await ensureFont();
+      if (!ok)
+        throw new Error(
+          "The poster typeface didn't load, so the download would come out in the wrong font. Reload the page and try again.",
+        );
+      const cv = await render("a3", "negative");
+      await downloadCanvas(cv, posterName(name, date, "print"));
+      setDone(
+        "Print version saved — black artwork on a see-through background. Print it on coloured paper.",
+      );
+    } catch (e) {
+      setErr(describe(e, "Couldn't save the print version."));
+    } finally {
+      setBusy("");
+    }
+  }
+
   const disabled = !canRender || !!busy || fontOk === false;
 
   // True when the active colour is one of the quick-pick swatches. When it isn't,
@@ -1700,6 +1727,16 @@ export default function EventPosterStudio({
                       {busy === "download"
                         ? "Saving…"
                         : "⬇ Save poster to your computer"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={savePrintFile}
+                      className="w-full rounded-full border border-cream/25 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-cream/90 transition hover:bg-cream/5 disabled:opacity-40"
+                    >
+                      {busy === "print"
+                        ? "Saving…"
+                        : "⬇ Save print version · black on coloured paper"}
                     </button>
                   </div>
                 )}
