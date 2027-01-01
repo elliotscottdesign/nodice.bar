@@ -385,10 +385,10 @@ export default function EventSharePage({
         )}
       </section>
 
-      {/* Blurb */}
+      {/* Blurb — centred so every deal pop-up reads the same (founder, 1 Jan 2027) */}
       {paragraphs.length > 0 && (
         <section className="mx-auto max-w-2xl px-6 pt-6">
-          <div className="space-y-4 text-base leading-relaxed text-cream/80">
+          <div className="space-y-4 text-center text-base leading-relaxed text-cream/80">
             {paragraphs.map((p, i) => (
               <p key={i}>{p}</p>
             ))}

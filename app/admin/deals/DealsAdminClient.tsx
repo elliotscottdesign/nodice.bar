@@ -559,6 +559,9 @@ function DealForm({
     deal?.end_time ? deal.end_time.slice(0, 5) : "",
   );
   const [footer, setFooter] = useState(deal?.poster_footer ?? "");
+  // Where the deal's button sends people. Set = "Get tickets" → this link
+  // (e.g. /book/hackney for golf); blank = "not on sale here yet". (1 Jan 2027)
+  const [externalLink, setExternalLink] = useState(deal?.external_link ?? "");
   const [showOnCalendar, setShowOnCalendar] = useState(
     deal?.show_on_events_calendar ?? true,
   );
@@ -625,7 +628,7 @@ function DealForm({
     return {
       name: name.trim(),
       description: subcopy.trim() || null,
-      external_link: null,
+      external_link: externalLink.trim() || null,
       poster_url: posterUrl || null,
       flyer_poster_url: flyerPosterUrl || null,
       poster_subcopy: subcopy.trim() || null,
@@ -906,6 +909,20 @@ function DealForm({
               onChange={(e) => setFooter(e.target.value)}
               rows={2}
               placeholder="Usually blank"
+              className={inputCls}
+            />
+          </Field>
+        </div>
+
+        <div className="sm:col-span-2">
+          <Field
+            label="Booking / tickets link (optional)"
+            hint="Set this and the deal's button becomes 'Get tickets', sending people here instead of 'not on sale yet'. For golf use /book/hackney, or paste a full https:// link."
+          >
+            <input
+              value={externalLink}
+              onChange={(e) => setExternalLink(e.target.value)}
+              placeholder="e.g. /book/hackney"
               className={inputCls}
             />
           </Field>
