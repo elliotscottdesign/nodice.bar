@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AdminCard } from "@/components/admin/AdminCard";
 import TimeField from "@/components/admin/TimeField";
 import DatePickerInput from "@/components/admin/DatePickerInput";
-import { createManualGolfBooking } from "@/lib/db/bookings";
+import { createManualGolfBooking, createGolfPayLink } from "@/lib/db/bookings";
 
 // =============================================================
 // AddGolfBookingForm — manual admin golf booking
@@ -57,7 +57,12 @@ export default function AddGolfBookingForm({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
-  const [settlement, setSettlement] = useState<"paid" | "comp">("paid");
+  const [settlement, setSettlement] = useState<"paid" | "comp" | "paylink">(
+    "paid",
+  );
+  // After a "Send pay link" booking, keep the link on screen so the office can
+  // re-copy it if the customer never got the email.
+  const [payLink, setPayLink] = useState<string | null>(null);
 
   const totalPlayers = Object.values(qty).reduce((a, b) => a + b, 0);
 
@@ -89,18 +94,57 @@ export default function AddGolfBookingForm({
       setErr("Add at least one player.");
       return;
     }
+    if (settlement === "paylink" && !email.trim()) {
+      setErr("Add the customer's email so we can send them the pay link.");
+      return;
+    }
     setBusy(true);
+    setPayLink(null);
     try {
+      const ticketLines = GOLF_TICKETS.map((t) => ({
+        name: t.name,
+        quantity: qty[t.name] ?? 0,
+      }));
+
+      if (settlement === "paylink") {
+        // Same flow as the CRM's "send pay link": the booking goes in as
+        // PENDING and Stripe mints a link the customer pays in their own time.
+        const { reference, pay_url, emailed } = await createGolfPayLink({
+          slot_date: date,
+          slot_time: time,
+          customer_name: name.trim(),
+          customer_email: email.trim(),
+          customer_phone: phone.trim() || null,
+          tickets: ticketLines,
+          notes: notes.trim() || null,
+        });
+        try {
+          await navigator.clipboard.writeText(pay_url);
+        } catch {
+          /* clipboard may be blocked — the link still shows below */
+        }
+        setPayLink(pay_url);
+        setOk(
+          `Pay link created for ${name.trim()} — ${totalPlayers} player${
+            totalPlayers === 1 ? "" : "s"
+          }. ${
+            emailed
+              ? `Emailed to ${email.trim()}.`
+              : "Not emailed (copy the link below and send it)."
+          } The booking shows as Pending until they pay. Ref ${reference}.`,
+        );
+        reset();
+        onCreated();
+        return;
+      }
+
       const { reference } = await createManualGolfBooking({
         slot_date: date,
         slot_time: time,
         customer_name: name.trim(),
         customer_email: email.trim(),
         customer_phone: phone.trim() || null,
-        tickets: GOLF_TICKETS.map((t) => ({
-          name: t.name,
-          quantity: qty[t.name] ?? 0,
-        })),
+        tickets: ticketLines,
         comp: settlement === "comp",
         notes: notes.trim() || null,
       });
@@ -242,7 +286,7 @@ export default function AddGolfBookingForm({
           <label className="text-[10px] font-bold uppercase tracking-widest text-cream/55">
             Settlement
           </label>
-          <div className="mt-1 grid grid-cols-2 gap-2">
+          <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <button
               type="button"
               onClick={() => setSettlement("paid")}
@@ -255,6 +299,20 @@ export default function AddGolfBookingForm({
               <span className="block font-semibold">Paid at venue</span>
               <span className="mt-0.5 block text-[11px] text-cream/55">
                 Cash or card on the till
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettlement("paylink")}
+              className={`rounded-lg border px-3 py-2.5 text-left text-sm transition ${
+                settlement === "paylink"
+                  ? "border-plonkPink/60 bg-plonkPink/10 text-plonkPink"
+                  : "border-cream/15 bg-ink/30 text-cream/60 hover:bg-cream/5"
+              }`}
+            >
+              <span className="block font-semibold">Send pay link</span>
+              <span className="mt-0.5 block text-[11px] text-cream/55">
+                Email them a Stripe link to pay
               </span>
             </button>
             <button
@@ -272,6 +330,13 @@ export default function AddGolfBookingForm({
               </span>
             </button>
           </div>
+          {settlement === "paylink" && (
+            <p className="mt-2 text-[11px] leading-snug text-plonkPink/90">
+              The booking is saved as <strong>Pending</strong> and the customer
+              gets a link to pay online — add their email above so we can send
+              it. It shows as Paid once they&apos;ve paid.
+            </p>
+          )}
         </div>
 
         <div>
@@ -296,6 +361,30 @@ export default function AddGolfBookingForm({
         {ok && (
           <div className="rounded-lg border border-plonkTeal/40 bg-plonkTeal/10 px-3 py-2 text-sm text-plonkTeal">
             {ok}
+          </div>
+        )}
+        {payLink && (
+          <div className="rounded-lg border border-plonkPink/40 bg-plonkPink/10 px-3 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-widest text-plonkPink/80">
+              Pay link (copied to clipboard)
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                readOnly
+                value={payLink}
+                onFocus={(e) => e.currentTarget.select()}
+                className="min-w-0 flex-1 rounded-md border border-cream/15 bg-ink px-2 py-1.5 text-xs text-cream"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(payLink).catch(() => {});
+                }}
+                className="shrink-0 rounded-full border border-plonkPink/50 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-plonkPink hover:bg-plonkPink/10"
+              >
+                Copy
+              </button>
+            </div>
           </div>
         )}
 

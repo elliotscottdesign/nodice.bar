@@ -2,6 +2,11 @@
 
 import { supabase } from "@/lib/supabase";
 
+const SUPABASE_URL =
+  process.env.NEXT_PUBLIC_SUPABASE_URL ??
+  "https://rntcujcpsozvuxvmlejv.supabase.co";
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+
 export type BookingStatus =
   | "pending"
   | "confirmed"
@@ -164,6 +169,49 @@ export async function createManualGolfBooking(
   if (tlErr) throw new Error(`Booking saved but tickets failed: ${tlErr.message}`);
 
   return booking;
+}
+
+// =============================================================
+// Golf booking PAY LINK (admin) — founder 1 Jan 2027.
+// The "Send pay link" settlement on the manual golf form: the same flow the
+// CRM uses. The golf-paylink edge function creates the booking as PENDING,
+// mints a Stripe Payment Link for the total and (if a real email is given)
+// emails it to the customer; the office can also copy the returned URL.
+// Called with the anon key as bearer, like the other admin edge calls.
+// =============================================================
+export type GolfPayLinkResult = {
+  reference: string;
+  booking_id: string;
+  pay_url: string;
+  total_pence: number;
+  emailed: boolean;
+};
+
+export async function createGolfPayLink(
+  input: ManualGolfBooking,
+): Promise<GolfPayLinkResult> {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/golf-paylink`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      slot_date: input.slot_date,
+      slot_time: input.slot_time,
+      customer_name: input.customer_name,
+      customer_email: input.customer_email,
+      customer_phone: input.customer_phone,
+      tickets: input.tickets,
+      notes: input.notes ?? null,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error((data.error as string) || `Request failed (${res.status})`);
+  }
+  return data as unknown as GolfPayLinkResult;
 }
 
 // =============================================================
