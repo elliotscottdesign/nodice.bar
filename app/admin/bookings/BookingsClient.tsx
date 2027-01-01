@@ -10,6 +10,7 @@ import DatePickerInput from "@/components/admin/DatePickerInput";
 import TimeField from "@/components/admin/TimeField";
 import BookingLockedTag from "@/components/admin/BookingLockedTag";
 import PayStatusChip from "@/components/admin/PayStatusChip";
+import BookingNoteReply from "@/components/admin/BookingNoteReply";
 import EnquiryLink from "@/components/admin/EnquiryLink";
 import { loadEnquiryIdsByBookingIds } from "@/lib/db/enquiries";
 import { confirmDialog } from "@/lib/dialog";
@@ -455,6 +456,12 @@ export default function BookingsClient() {
                               📝 {b.notes}
                             </p>
                           )}
+                          <BookingNoteReply
+                            source="bookings"
+                            id={b.id}
+                            email={b.customer_email}
+                            name={b.customer_name}
+                          />
                         </td>
                         <td className="px-5 py-3 text-cream/85">{b.party_size}</td>
                         <td className="px-5 py-3 font-medium">{fmtMoney(b.total_pence)}</td>

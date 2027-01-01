@@ -5,6 +5,7 @@ import { confirmDialog, alertDialog } from "@/lib/dialog";
 import { AdminCard } from "@/components/admin/AdminCard";
 import { Hint } from "@/components/admin/InfoMode";
 import AddReservationForm from "@/components/admin/AddReservationForm";
+import BookingNoteReply from "@/components/admin/BookingNoteReply";
 import TimeField from "@/components/admin/TimeField";
 import DatePickerInput from "@/components/admin/DatePickerInput";
 import BookingLockedTag from "@/components/admin/BookingLockedTag";
@@ -1089,6 +1090,12 @@ export default function BarReservationsClient({
                     </p>
                   </div>
                 )}
+                <BookingNoteReply
+                  source="bar_reservations"
+                  id={r.id}
+                  email={r.email}
+                  name={r.name}
+                />
               </div>
 
               {/* Arrived headcount — on the night, how many of the party
